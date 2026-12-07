@@ -1,8 +1,6 @@
-import "dotenv/config";
+import { config } from "./config.js";
 import { createApp } from "./app.js";
 
-const port = Number(process.env.PORT ?? 4000);
-
-createApp().listen(port, () => {
-  console.log(`TheftLock API listening on http://localhost:${port}`);
+createApp().listen(config.PORT, () => {
+  console.log(`TheftLock API listening on http://localhost:${config.PORT}`);
 });

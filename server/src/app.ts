@@ -1,21 +1,41 @@
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+import { config } from "./config.js";
+import { errorHandler, notFoundHandler } from "./lib/errors.js";
+import { requireOwner } from "./middleware/auth.js";
+import { createLimiters } from "./middleware/rateLimit.js";
+import { authRouter } from "./routes/auth.js";
+import { createDeviceRouter } from "./routes/device.js";
+import { devicesRouter } from "./routes/devices.js";
 
-export function createApp() {
+export interface AppOptions {
+  /** Defaults to on everywhere except NODE_ENV=test. */
+  rateLimit?: boolean;
+}
+
+export function createApp(options: AppOptions = {}) {
+  const limiters = createLimiters(options.rateLimit ?? config.NODE_ENV !== "test");
+
   const app = express();
+  app.disable("x-powered-by");
   app.use(helmet());
-  app.use(cors({ origin: process.env.CORS_ORIGIN }));
+  app.use(cors({ origin: config.CORS_ORIGIN }));
   app.use(express.json({ limit: "100kb" }));
 
   app.get("/health", (_req, res) => {
     res.json({ ok: true });
   });
 
-  // TODO: mount routers under /api
-  //   routes/auth.ts     -> /api/auth/*
-  //   routes/devices.ts  -> /api/devices/*   (owner JWT)
-  //   routes/device.ts   -> /api/enroll, /api/heartbeat, /api/location, /api/commands/:id/ack (device token)
+  // Portal (owner) routes
+  app.use("/api/auth", limiters.auth, authRouter);
+  app.use("/api/devices", requireOwner, devicesRouter);
 
+  // Android app routes: /api/enroll, /api/heartbeat
+  // TODO: /api/location, /api/commands/:id/ack
+  app.use("/api", createDeviceRouter(limiters.enroll));
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
   return app;
 }

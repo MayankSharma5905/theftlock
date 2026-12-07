@@ -47,7 +47,7 @@ model Device {
   androidVersion   String
   status           DeviceStatus @default(PENDING)
   fcmToken         String?
-  deviceTokenHash  String?
+  deviceTokenHash  String?      @unique
   fingerprint      String?
   lastSeenAt       DateTime?
   lastLat          Float?
