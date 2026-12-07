@@ -1,0 +1,31 @@
+# Node
+node_modules/
+dist/
+*.log
+.env
+.env.*
+!.env.example
+
+# Prisma generated client
+server/src/generated/
+
+# Firebase / secrets
+server/firebase-service-account*.json
+android/app/google-services.json
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/

@@ -1,0 +1,105 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+// Connection URL lives in prisma.config.ts (Prisma 7+)
+datasource db {
+  provider = "postgresql"
+}
+
+enum DeviceStatus {
+  PENDING
+  ACTIVE
+  DISABLED
+}
+
+enum CommandType {
+  LOCATE
+  ALARM_START
+  ALARM_STOP
+}
+
+enum CommandStatus {
+  PENDING
+  SENT
+  DELIVERED
+  DONE
+  FAILED
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  devices      Device[]
+}
+
+model Device {
+  id               String       @id @default(uuid())
+  ownerId          String
+  owner            User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  imei             String
+  name             String
+  model            String
+  os               String
+  androidVersion   String
+  status           DeviceStatus @default(PENDING)
+  fcmToken         String?
+  deviceTokenHash  String?
+  fingerprint      String?
+  lastSeenAt       DateTime?
+  lastLat          Float?
+  lastLng          Float?
+  lastAccuracy     Float?
+  lastLocatedAt    DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  enrollmentCodes  EnrollmentCode[]
+  commands         Command[]
+  locationReports  LocationReport[]
+
+  @@unique([ownerId, imei])
+  @@index([ownerId])
+}
+
+model EnrollmentCode {
+  id        String    @id @default(uuid())
+  code      String    @unique
+  deviceId  String
+  device    Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model Command {
+  id          String          @id @default(uuid())
+  deviceId    String
+  device      Device          @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  type        CommandType
+  status      CommandStatus   @default(PENDING)
+  error       String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  locations   LocationReport[]
+
+  @@index([deviceId, createdAt])
+}
+
+model LocationReport {
+  id         String   @id @default(uuid())
+  deviceId   String
+  device     Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  commandId  String?
+  command    Command? @relation(fields: [commandId], references: [id], onDelete: SetNull)
+  lat        Float
+  lng        Float
+  accuracy   Float?
+  capturedAt DateTime
+  receivedAt DateTime @default(now())
+
+  @@index([deviceId, capturedAt])
+}
