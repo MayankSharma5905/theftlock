@@ -19,7 +19,10 @@ npm install
 npx prisma generate         # writes the client to src/generated/prisma (gitignored)
 npx prisma migrate dev --name init
 npm run dev                 # http://localhost:4000/health
+npm test                    # uses a separate <db>_test database, created automatically
 ```
+
+Needs Node 20.19+ (Prisma 7). With nvm: `nvm use 24.21.0`.
 
 ### Portal
 ```sh
