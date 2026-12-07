@@ -30,6 +30,7 @@ cd portal
 npm install
 npm run dev                 # http://localhost:5173 (proxies /api -> :4000)
 ```
+Optional: copy `.env.example` to `.env` and set `VITE_APK_URL` to show a download link on the enrollment screen.
 
 ### Android
 Open `android/` in Android Studio. It will offer to generate the Gradle wrapper on first sync.

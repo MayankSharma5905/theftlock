@@ -47,6 +47,7 @@ Errors always look like:
 |⏳| POST | `/commands/:id/ack` | `Bearer <deviceToken>` | `{ status: "DELIVERED" \| "DONE" \| "FAILED", error? }` |
 
 - `/enroll` accepts the code in any case, with or without the dash.
+- The portal's QR code encodes `theftlock://enroll?code=K7QM-4XPD`. The app reads the `code` parameter and sends it to `/enroll`.
 - The app must store `deviceToken`; it is shown only once and the server keeps only its SHA-256 hash.
 - Enrolling again with a new code (e.g. after reinstalling) issues a new token and invalidates the old one.
 
