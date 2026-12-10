@@ -33,8 +33,22 @@ npm run dev                 # http://localhost:5173 (proxies /api -> :4000)
 Optional: copy `.env.example` to `.env` and set `VITE_APK_URL` to show a download link on the enrollment screen.
 
 ### Android
-Open `android/` in Android Studio. It will offer to generate the Gradle wrapper on first sync.
-Add your `google-services.json` (from the Firebase console) to `android/app/` before building.
+1. Put `google-services.json` (Firebase console, Android app `com.theftlock.app`) in `android/app/`.
+2. Tell the debug app where the server is, in `android/local.properties` (use your PC's Wi-Fi IP; the emulator default is `10.0.2.2`):
+   ```properties
+   theftlock.apiBaseUrl=http\://192.168.x.x\:4000/api/
+   ```
+   The address can also be changed on the phone's enrollment screen.
+3. Build and install (or open `android/` in Android Studio and press Run):
+   ```sh
+   cd android
+   ./gradlew :app:installDebug      # Windows: gradlew.bat; JAVA_HOME = Android Studio's jbr
+   ```
+
+The phone and PC must be on the same Wi-Fi, and Windows Firewall must allow Node on port 4000.
+Debug builds allow plain HTTP; release builds require HTTPS.
+
+Built with Gradle 9.4.1 and AGP 9.2.1. Newer AGP versions need Gradle 9.5+.
 
 ## Scope
 - Visible app: has a launcher icon and a persistent notification. It is not hidden.

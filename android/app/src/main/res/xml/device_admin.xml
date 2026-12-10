@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No policies: TheftLock can't lock, wipe, or read anything through device admin.
+     Being an active admin only means Android won't uninstall it until this is turned off. -->
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies />
+</device-admin>

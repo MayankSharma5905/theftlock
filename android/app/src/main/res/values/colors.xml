@@ -1,0 +1,9 @@
+<resources>
+    <!-- Same teal accent as the portal. -->
+    <color name="brand">#0F6E5F</color>
+    <color name="brand_dark">#3FB8A3</color>
+    <color name="ok">#1F8A4C</color>
+    <color name="warn">#9A6200</color>
+    <color name="danger">#B3261E</color>
+    <color name="launcher_background">#0F6E5F</color>
+</resources>

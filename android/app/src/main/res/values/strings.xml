@@ -1,3 +1,63 @@
 <resources>
     <string name="app_name">TheftLock</string>
+
+    <!-- Notifications -->
+    <string name="channel_guard">Protection status</string>
+    <string name="channel_guard_description">Shows that TheftLock is protecting this phone.</string>
+    <string name="channel_alarm">Alarm</string>
+    <string name="channel_alarm_description">Shown while the remote alarm is ringing.</string>
+    <string name="guard_title">TheftLock is protecting this phone</string>
+    <string name="guard_text">You can locate it or ring it from the TheftLock portal.</string>
+    <string name="alarm_title">Alarm triggered from TheftLock</string>
+    <string name="alarm_text">The owner of this phone is trying to find it.</string>
+    <string name="alarm_stop">Stop</string>
+
+    <!-- Device admin -->
+    <string name="admin_description">Stops TheftLock from being uninstalled until this is turned off.</string>
+    <string name="admin_explanation">This only blocks uninstalling TheftLock. It does not let TheftLock read, lock or erase anything.</string>
+    <string name="admin_disable_warning">If you turn this off, anyone with this phone can uninstall TheftLock and you won\'t be able to find it.</string>
+
+    <!-- Enrollment -->
+    <string name="enroll_title">Connect this phone</string>
+    <string name="enroll_body">In the TheftLock portal, add this phone. Then enter the code shown there, or scan its QR code.</string>
+    <string name="enroll_code_label">Enrollment code</string>
+    <string name="enroll_scan">Scan QR code</string>
+    <string name="enroll_connect">Connect</string>
+    <string name="enroll_connecting">Connecting…</string>
+    <string name="enroll_server_label">Server address</string>
+    <string name="enroll_server_help">Only change this if you run your own TheftLock server.</string>
+    <string name="enroll_cancel">Cancel</string>
+    <string name="enroll_code_missing">Enter the 8-character code from the portal</string>
+    <string name="enroll_push_failed">Couldn\'t register for push messages. Check that Google Play services is up to date and the phone is online.</string>
+    <string name="enroll_scan_unrecognized">That QR code isn\'t a TheftLock enrollment code</string>
+
+    <!-- Status -->
+    <string name="status_active">Protection is on</string>
+    <string name="status_setup_needed">Finish setup</string>
+    <string name="status_rejected">This phone was disconnected</string>
+    <string name="status_rejected_body">The server no longer accepts this phone. It may have been connected again with a newer code. Reconnect it with a new code from the portal.</string>
+    <string name="status_device">Connected as %1$s</string>
+    <string name="status_last_checkin">Last check-in: %1$s</string>
+    <string name="status_never">not yet</string>
+    <string name="status_reconnect">Reconnect with a new code</string>
+    <string name="allow">Allow</string>
+    <string name="done">On</string>
+
+    <string name="check_notifications">Notifications</string>
+    <string name="check_notifications_body">Shows that protection is on, and lets the alarm appear.</string>
+    <string name="check_location">Precise location</string>
+    <string name="check_location_body">Needed to show where this phone is.</string>
+    <string name="check_background">Location all the time</string>
+    <string name="check_background_body">Lets the phone answer Locate while you aren\'t using it.</string>
+    <string name="check_battery">No battery restrictions</string>
+    <string name="check_battery_body">Stops Android from pausing TheftLock to save battery.</string>
+    <string name="check_admin">Uninstall protection</string>
+    <string name="check_admin_body">Someone must turn this off in Settings before they can uninstall TheftLock.</string>
+
+    <string name="background_rationale_title">Allow location all the time</string>
+    <string name="background_rationale_body">On the next screen, choose \"Allow all the time\". TheftLock only reads the location when you press Locate in the portal.</string>
+    <string name="open_settings">Open settings</string>
+    <string name="continue_">Continue</string>
+    <string name="precise_needed">Turn on \"Use precise location\" so the phone can be found accurately.</string>
+    <string name="permission_blocked">Permission was denied. Allow it in the app\'s settings.</string>
 </resources>
