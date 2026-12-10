@@ -1,11 +1,34 @@
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { prisma } from "../src/db.js";
+import type { PushMessage, PushSender } from "../src/services/push.js";
 
-export const app = createApp();
+/** Records push messages instead of calling Firebase. Set `failWith` to make the next send throw. */
+export class FakePush implements PushSender {
+  sent: { token: string; message: PushMessage; ttlSeconds: number }[] = [];
+  failWith?: Error;
+
+  async send(token: string, message: PushMessage, ttlSeconds: number) {
+    if (this.failWith) {
+      const err = this.failWith;
+      this.failWith = undefined;
+      throw err;
+    }
+    this.sent.push({ token, message, ttlSeconds });
+  }
+
+  reset() {
+    this.sent = [];
+    this.failWith = undefined;
+  }
+}
+
+export const push = new FakePush();
+export const app = createApp({ push });
 export const api = () => request(app);
 
 export async function resetDatabase() {
+  push.reset();
   await prisma.$executeRawUnsafe(
     'TRUNCATE "LocationReport", "Command", "EnrollmentCode", "Device", "User" CASCADE',
   );
@@ -55,4 +78,17 @@ export async function createDevice(auth: Record<string, string>, n = 1) {
 
 export function enrollBody(code: string) {
   return { code, fcmToken: "fcm-token-abc", fingerprint: "google/pixel8/15:user" };
+}
+
+/** An owner with one device whose app has enrolled. */
+export async function enrolledDevice(n = 1) {
+  const owner = await registerOwner();
+  const { deviceId, code } = await createDevice(owner.auth, n);
+  const res = await api().post("/api/enroll").send(enrollBody(code));
+  if (res.status !== 200) throw new Error(`enroll failed: ${res.status} ${JSON.stringify(res.body)}`);
+  return {
+    owner,
+    deviceId,
+    deviceAuth: { Authorization: `Bearer ${res.body.deviceToken}` },
+  };
 }

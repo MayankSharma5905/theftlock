@@ -1,9 +1,14 @@
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
 
 const passThrough: RequestHandler = (_req, _res, next) => next();
 
-function limiter(limit: number, windowMinutes: number, enabled: boolean): RequestHandler {
+function limiter(
+  limit: number,
+  windowMinutes: number,
+  enabled: boolean,
+  keyGenerator?: (req: Request) => string,
+): RequestHandler {
   if (!enabled) return passThrough;
   return rateLimit({
     windowMs: windowMinutes * 60_000,
@@ -11,14 +16,21 @@ function limiter(limit: number, windowMinutes: number, enabled: boolean): Reques
     standardHeaders: "draft-8",
     legacyHeaders: false,
     message: { error: { code: "RATE_LIMITED", message: "Too many requests, try again later" } },
+    ...(keyGenerator ? { keyGenerator } : {}),
   });
 }
 
 export function createLimiters(enabled: boolean) {
   return {
-    /** Login / register / refresh: slows down password guessing. */
+    /** Login / register / refresh: slows down password guessing. Per IP. */
     auth: limiter(20, 15, enabled),
-    /** Enrollment: slows down guessing enrollment codes. */
+    /** Enrollment: slows down guessing enrollment codes. Per IP. */
     enroll: limiter(10, 15, enabled),
+    /**
+     * Locate / alarm: each one wakes the phone and uses its battery. Per
+     * owner account (runs after requireOwner), so it follows the account
+     * across networks.
+     */
+    commands: limiter(30, 10, enabled, (req) => `owner:${req.userId}`),
   };
 }
