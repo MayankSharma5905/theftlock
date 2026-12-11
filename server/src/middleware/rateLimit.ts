@@ -22,8 +22,10 @@ function limiter(
 
 export function createLimiters(enabled: boolean) {
   return {
-    /** Login / register / refresh: slows down password guessing. Per IP. */
-    auth: limiter(20, 15, enabled),
+    /** Login / register: slows down password guessing. Per IP. */
+    credentials: limiter(20, 15, enabled),
+    /** Refresh / logout: only stops floods; normal use is one refresh per 15 minutes per tab. Per IP. */
+    session: limiter(120, 15, enabled),
     /** Enrollment: slows down guessing enrollment codes. Per IP. */
     enroll: limiter(10, 15, enabled),
     /**

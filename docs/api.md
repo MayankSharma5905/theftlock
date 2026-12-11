@@ -14,11 +14,17 @@ Errors always look like:
 |✅| POST  | `/auth/register` | `{ email, password }` | 201 `{ user, accessToken, refreshToken }` · 409 `EMAIL_TAKEN` |
 |✅| POST  | `/auth/login`    | `{ email, password }` | `{ user, accessToken, refreshToken }` · 401 |
 |✅| POST  | `/auth/refresh`  | `{ refreshToken }`    | `{ accessToken, refreshToken }` · 401 |
+|✅| POST  | `/auth/logout`   | `{ refreshToken }`    | 204, always (even for a bad or already-ended token) |
+|✅| POST  | `/auth/logout-all` | (owner token)       | 204. Ends every session of the account |
 |✅| GET   | `/auth/me`       | (owner token)         | `{ user }` |
 
 - `user` = `{ id, email }`. Email is stored lowercased; password must be 8–128 characters.
 - Access tokens last 15 min and refresh tokens 30 days (`ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL`).
 - Owner endpoints require `Authorization: Bearer <accessToken>`.
+- Sessions: every sign-in is a row in `Session`, and both tokens carry its id (`sid`).
+  - An access token is refused as soon as its session ends (logout, refresh, expiry), not only when the token expires.
+  - Refresh **rotates**: it ends the old session and returns tokens for a new one. The old refresh token then gets 401.
+  - If an already-rotated refresh token is used more than 30 s after its rotation, someone else has a copy: **every** session of that account is ended. (Within 30 s it is just two tabs racing, and only that request is refused.)
 
 ## Devices (owner)
 | | Method | Path | Notes |
@@ -44,6 +50,7 @@ Errors always look like:
   - `error`: a readable reason when `FAILED` (push couldn't reach the phone, or the phone reported a problem).
   - `location`: for `LOCATE`, the newest fix the phone sent for it, else `null`.
 - A failed push still returns 201 with the command marked `FAILED`, so the portal can show why.
+- Network-type push failures (timeouts, Firebase busy) are retried once after 1.5 s, unless the first attempt already took over 10 s. A dead push token is not retried. A duplicate delivery is harmless: the app ignores a command ID it has already run.
 - `location` = `{ id, lat, lng, accuracy, capturedAt, receivedAt, commandId }`
 
 ## Device (Android app)
@@ -75,4 +82,4 @@ Data-only, Android priority `high` (so it can wake a phone in Doze), TTL `COMMAN
 - Device tokens work only on device endpoints, and owner tokens only on owner endpoints.
 - A device belonging to another account returns 404, not 403.
 - Login gives the same error and takes about the same time for an unknown email and a wrong password.
-- Rate limits per IP: `/auth/*` 20 per 15 min, `/enroll` 10 per 15 min. Per owner account: `locate` + `alarm` together 30 per 10 min.
+- Rate limits per IP: `/auth/login` + `/auth/register` 20 per 15 min, `/auth/refresh` + `/auth/logout` 120 per 15 min, `/enroll` 10 per 15 min. Per owner account: `locate` + `alarm` together 30 per 10 min. Behind a reverse proxy set `TRUST_PROXY` (e.g. `1`) so these see the visitor's IP.

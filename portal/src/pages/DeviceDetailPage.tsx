@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { api, ApiError, type Device, type Enrollment } from "../api";
 import { EnrollmentPanel } from "../components/EnrollmentPanel";
+import { FindPhonePanel } from "../components/FindPhonePanel";
 import { Alert, Spinner, StatusBadge } from "../components/ui";
 import { useNow } from "../hooks/useNow";
 import { useResource } from "../hooks/useResource";
@@ -112,6 +113,8 @@ export function DeviceDetailPage() {
           </section>
         ))}
 
+      {device.status !== "PENDING" && <FindPhonePanel device={device} now={now} />}
+
       <section className="card">
         <h2>Details</h2>
         <dl className="details">
@@ -132,17 +135,6 @@ export function DeviceDetailPage() {
             )}
           </dd>
         </dl>
-      </section>
-
-      <section className="card">
-        <h2>Find this phone</h2>
-        <p className="muted">
-          Coming soon: see where the phone is on a map and make it ring loudly, even on silent.
-        </p>
-        <div className="actions-row">
-          <button className="btn" disabled>Locate now</button>
-          <button className="btn" disabled>Play alarm</button>
-        </div>
       </section>
 
       {device.status === "ACTIVE" && !reenrolling && (

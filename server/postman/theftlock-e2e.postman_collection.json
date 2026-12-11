@@ -1,0 +1,438 @@
+{
+  "info": {
+    "name": "TheftLock end-to-end",
+    "description": "Full API flow: owner sign-up, device enrollment, the phone's side (heartbeat, pending commands, location, acks), ownership checks, token rotation and logout. Run against the E2E server: `npm run e2e:server`, then `npm run e2e`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [{ "key": "baseUrl", "value": "http://localhost:4100/api" }],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// A valid 15-digit IMEI (Luhn check digit), new each run.",
+          "if (!pm.collectionVariables.get('imei')) {",
+          "  let body = '35' + String(Math.floor(Math.random() * 1e12)).padStart(12, '0');",
+          "  let sum = 0;",
+          "  for (let i = 0; i < 14; i++) { let d = +body[i]; if (i % 2) { d *= 2; if (d > 9) d -= 9; } sum += d; }",
+          "  pm.collectionVariables.set('imei', body + ((10 - (sum % 10)) % 10));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Owner",
+      "item": [
+        {
+          "name": "Register owner A",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('201 with tokens', () => {",
+            "  pm.response.to.have.status(201);",
+            "  const b = pm.response.json();",
+            "  pm.expect(b.accessToken).to.be.a('string');",
+            "  pm.expect(JSON.stringify(b)).not.to.include('passwordHash');",
+            "  pm.collectionVariables.set('accessA', b.accessToken);",
+            "  pm.collectionVariables.set('refreshA', b.refreshToken);",
+            "});"
+          ] } }, { "listen": "prerequest", "script": { "exec": [
+            "pm.collectionVariables.set('emailA', `owner-a-${Date.now()}@example.com`);",
+            "pm.collectionVariables.unset('imei');"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/auth/register",
+            "body": { "mode": "raw", "raw": "{ \"email\": \"{{emailA}}\", \"password\": \"correct horse battery\" }" }
+          }
+        },
+        {
+          "name": "Wrong password is refused",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('401', () => pm.response.to.have.status(401));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/auth/login",
+            "body": { "mode": "raw", "raw": "{ \"email\": \"{{emailA}}\", \"password\": \"not the password\" }" }
+          }
+        },
+        {
+          "name": "Devices need a token",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('401', () => pm.response.to.have.status(401));"] } }],
+          "request": { "method": "GET", "url": "{{baseUrl}}/devices" }
+        }
+      ]
+    },
+    {
+      "name": "2. Enrollment",
+      "item": [
+        {
+          "name": "Add device",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('201, pending, with a code', () => {",
+            "  pm.response.to.have.status(201);",
+            "  const b = pm.response.json();",
+            "  pm.expect(b.device.status).to.eql('PENDING');",
+            "  pm.expect(b.enrollment.code).to.match(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);",
+            "  pm.collectionVariables.set('deviceId', b.device.id);",
+            "  pm.collectionVariables.set('code', b.enrollment.code);",
+            "});"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessA}}" }
+            ],
+            "url": "{{baseUrl}}/devices",
+            "body": { "mode": "raw", "raw": "{ \"imei\": \"{{imei}}\", \"name\": \"E2E phone\", \"model\": \"Galaxy A50\", \"os\": \"Android\", \"androidVersion\": \"11\" }" }
+          }
+        },
+        {
+          "name": "Phone enrolls with the code",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 with a device token', () => {",
+            "  pm.response.to.have.status(200);",
+            "  const b = pm.response.json();",
+            "  pm.expect(b.deviceToken).to.be.a('string');",
+            "  pm.collectionVariables.set('deviceToken', b.deviceToken);",
+            "});"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/enroll",
+            "body": { "mode": "raw", "raw": "{ \"code\": \"{{code}}\", \"fcmToken\": \"e2e-fcm-token\", \"fingerprint\": \"samsung/a50/11:user\" }" }
+          }
+        },
+        {
+          "name": "Code cannot be used twice",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('rejected', () => pm.expect(pm.response.code).to.be.within(400, 410));",
+            "pm.test('no token handed out', () => pm.expect(pm.response.json().deviceToken).to.be.undefined);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/enroll",
+            "body": { "mode": "raw", "raw": "{ \"code\": \"{{code}}\", \"fcmToken\": \"attacker-token\", \"fingerprint\": \"x\" }" }
+          }
+        },
+        {
+          "name": "Phone heartbeat",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('204', () => pm.response.to.have.status(204));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{deviceToken}}" }
+            ],
+            "url": "{{baseUrl}}/heartbeat",
+            "body": { "mode": "raw", "raw": "{}" }
+          }
+        },
+        {
+          "name": "Portal shows the phone online",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('ACTIVE and ONLINE', () => {",
+            "  const d = pm.response.json().device;",
+            "  pm.expect(d.status).to.eql('ACTIVE');",
+            "  pm.expect(d.connection).to.eql('ONLINE');",
+            "});"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessA}}" }],
+            "url": "{{baseUrl}}/devices/{{deviceId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Locate",
+      "item": [
+        {
+          "name": "Owner asks for location",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('201, SENT', () => {",
+            "  pm.response.to.have.status(201);",
+            "  const c = pm.response.json().command;",
+            "  pm.expect(c.type).to.eql('LOCATE');",
+            "  pm.expect(c.status).to.eql('SENT');",
+            "  pm.collectionVariables.set('locateId', c.id);",
+            "});"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessA}}" }],
+            "url": "{{baseUrl}}/devices/{{deviceId}}/locate"
+          }
+        },
+        {
+          "name": "Phone sees it in pending commands",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('listed', () => {",
+            "  const ids = pm.response.json().commands.map(c => c.id);",
+            "  pm.expect(ids).to.include(pm.collectionVariables.get('locateId'));",
+            "});"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{deviceToken}}" }],
+            "url": "{{baseUrl}}/commands/pending"
+          }
+        },
+        {
+          "name": "Phone acks DELIVERED",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('204', () => pm.response.to.have.status(204));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{deviceToken}}" }
+            ],
+            "url": "{{baseUrl}}/commands/{{locateId}}/ack",
+            "body": { "mode": "raw", "raw": "{ \"status\": \"DELIVERED\" }" }
+          }
+        },
+        {
+          "name": "Phone posts its location",
+          "event": [
+            { "listen": "prerequest", "script": { "exec": ["pm.collectionVariables.set('now', new Date().toISOString());"] } },
+            { "listen": "test", "script": { "exec": ["pm.test('201', () => pm.response.to.have.status(201));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{deviceToken}}" }
+            ],
+            "url": "{{baseUrl}}/location",
+            "body": { "mode": "raw", "raw": "{ \"commandId\": \"{{locateId}}\", \"lat\": 26.9124, \"lng\": 75.7873, \"accuracy\": 25, \"capturedAt\": \"{{now}}\" }" }
+          }
+        },
+        {
+          "name": "Owner sees DONE with the location",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('DONE', () => {",
+            "  const c = pm.response.json().command;",
+            "  pm.expect(c.status).to.eql('DONE');",
+            "  pm.expect(c.location.lat).to.eql(26.9124);",
+            "  pm.expect(c.location.accuracy).to.eql(25);",
+            "});"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessA}}" }],
+            "url": "{{baseUrl}}/devices/{{deviceId}}/commands/{{locateId}}"
+          }
+        },
+        {
+          "name": "Location history",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('one fix', () => pm.expect(pm.response.json().locations).to.have.length(1));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessA}}" }],
+            "url": "{{baseUrl}}/devices/{{deviceId}}/locations"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Alarm",
+      "item": [
+        {
+          "name": "Owner starts the alarm",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('201, SENT', () => {",
+            "  const c = pm.response.json().command;",
+            "  pm.expect(c.type).to.eql('ALARM_START');",
+            "  pm.expect(c.status).to.eql('SENT');",
+            "  pm.collectionVariables.set('alarmId', c.id);",
+            "});"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessA}}" }
+            ],
+            "url": "{{baseUrl}}/devices/{{deviceId}}/alarm",
+            "body": { "mode": "raw", "raw": "{ \"action\": \"start\" }" }
+          }
+        },
+        {
+          "name": "Phone acks DONE",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('204', () => pm.response.to.have.status(204));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{deviceToken}}" }
+            ],
+            "url": "{{baseUrl}}/commands/{{alarmId}}/ack",
+            "body": { "mode": "raw", "raw": "{ \"status\": \"DONE\" }" }
+          }
+        },
+        {
+          "name": "A late DELIVERED does not move it back",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('204', () => pm.response.to.have.status(204));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{deviceToken}}" }
+            ],
+            "url": "{{baseUrl}}/commands/{{alarmId}}/ack",
+            "body": { "mode": "raw", "raw": "{ \"status\": \"DELIVERED\" }" }
+          }
+        },
+        {
+          "name": "Owner sees DONE",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('still DONE', () => pm.expect(pm.response.json().command.status).to.eql('DONE'));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessA}}" }],
+            "url": "{{baseUrl}}/devices/{{deviceId}}/commands/{{alarmId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Another account",
+      "item": [
+        {
+          "name": "Register owner B",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('201', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('accessB', pm.response.json().accessToken);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/auth/register",
+            "body": { "mode": "raw", "raw": "{ \"email\": \"owner-b-{{$timestamp}}@example.com\", \"password\": \"another good pass\" }" }
+          }
+        },
+        {
+          "name": "B cannot see A's phone",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('404', () => pm.response.to.have.status(404));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessB}}" }],
+            "url": "{{baseUrl}}/devices/{{deviceId}}"
+          }
+        },
+        {
+          "name": "B cannot locate A's phone",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('404', () => pm.response.to.have.status(404));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessB}}" }],
+            "url": "{{baseUrl}}/devices/{{deviceId}}/locate"
+          }
+        },
+        {
+          "name": "B cannot read A's locations",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('404', () => pm.response.to.have.status(404));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessB}}" }],
+            "url": "{{baseUrl}}/devices/{{deviceId}}/locations"
+          }
+        },
+        {
+          "name": "B's list is empty",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('no devices', () => pm.expect(pm.response.json().devices).to.have.length(0));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessB}}" }],
+            "url": "{{baseUrl}}/devices"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Sessions",
+      "item": [
+        {
+          "name": "Refresh gives new tokens",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200, rotated', () => {",
+            "  pm.response.to.have.status(200);",
+            "  const b = pm.response.json();",
+            "  pm.expect(b.refreshToken).not.to.eql(pm.collectionVariables.get('refreshA'));",
+            "  pm.collectionVariables.set('oldRefreshA', pm.collectionVariables.get('refreshA'));",
+            "  pm.collectionVariables.set('oldAccessA', pm.collectionVariables.get('accessA'));",
+            "  pm.collectionVariables.set('accessA', b.accessToken);",
+            "  pm.collectionVariables.set('refreshA', b.refreshToken);",
+            "});"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/auth/refresh",
+            "body": { "mode": "raw", "raw": "{ \"refreshToken\": \"{{refreshA}}\" }" }
+          }
+        },
+        {
+          "name": "Old refresh token no longer works",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('401', () => pm.response.to.have.status(401));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/auth/refresh",
+            "body": { "mode": "raw", "raw": "{ \"refreshToken\": \"{{oldRefreshA}}\" }" }
+          }
+        },
+        {
+          "name": "Old access token no longer works",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('401', () => pm.response.to.have.status(401));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{oldAccessA}}" }],
+            "url": "{{baseUrl}}/auth/me"
+          }
+        },
+        {
+          "name": "Sign out",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('204', () => pm.response.to.have.status(204));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/auth/logout",
+            "body": { "mode": "raw", "raw": "{ \"refreshToken\": \"{{refreshA}}\" }" }
+          }
+        },
+        {
+          "name": "Signed-out access token is refused at once",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('401', () => pm.response.to.have.status(401));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessA}}" }],
+            "url": "{{baseUrl}}/devices"
+          }
+        },
+        {
+          "name": "The phone keeps working after the owner signs out",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('204', () => pm.response.to.have.status(204));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{deviceToken}}" }
+            ],
+            "url": "{{baseUrl}}/heartbeat",
+            "body": { "mode": "raw", "raw": "{}" }
+          }
+        }
+      ]
+    }
+  ]
+}

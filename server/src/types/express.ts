@@ -5,6 +5,8 @@ declare global {
     interface Request {
       /** Set by requireOwner. */
       userId?: string;
+      /** Set by requireOwner: the portal session the access token belongs to. */
+      sessionId?: string;
       /** Set by requireDevice. */
       device?: Device;
     }

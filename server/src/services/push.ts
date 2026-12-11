@@ -32,6 +32,45 @@ const INVALID_TOKEN_CODES = new Set([
   "messaging/mismatched-credential",
 ]);
 
+/** Errors that usually clear up within seconds: a network blip or a busy Firebase. */
+const TRANSIENT_CODES = new Set([
+  "app/network-error",
+  "app/network-timeout",
+  "messaging/internal-error",
+  "messaging/server-unavailable",
+  "messaging/unknown-error",
+]);
+
+export function isTransientPushError(err: unknown) {
+  const code = (err as { code?: unknown })?.code;
+  // No Firebase code at all means the request never got an answer (DNS, socket reset…).
+  return typeof code !== "string" || TRANSIENT_CODES.has(code);
+}
+
+export interface RetryOptions {
+  /** Wait before the second attempt. */
+  delayMs?: number;
+  /** Don't retry if the first attempt already took this long; the owner is waiting on the response. */
+  maxFirstAttemptMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/** Runs `attempt`, and once more after a short pause if it failed with a transient error. */
+export async function withOneRetry<T>(attempt: () => Promise<T>, opts: RetryOptions = {}): Promise<T> {
+  const { delayMs = 1500, maxFirstAttemptMs = 10_000, now = Date.now } = opts;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const started = now();
+  try {
+    return await attempt();
+  } catch (err) {
+    if (!isTransientPushError(err) || now() - started > maxFirstAttemptMs) throw err;
+    console.warn("FCM send failed, retrying once:", (err as { code?: string }).code ?? (err as Error).message);
+    await sleep(delayMs);
+    return attempt();
+  }
+}
+
 /** Firebase Cloud Messaging sender. Firebase is set up on first use, so the server starts without it. */
 export function createFcmSender(credentialsPath: string): PushSender {
   const fullPath = resolve(credentialsPath);
@@ -57,16 +96,19 @@ export function createFcmSender(credentialsPath: string): PushSender {
   return {
     async send(fcmToken, message, ttlSeconds) {
       try {
-        await getMessaging(firebaseApp()).send({
-          token: fcmToken,
-          // Data-only message: the app handles it itself, even in the background.
-          data: { type: message.type, commandId: message.commandId },
-          android: {
-            // High priority is what lets the message wake a phone that is in Doze.
-            priority: "high",
-            ttl: ttlSeconds * 1000,
-          },
-        });
+        const messaging = getMessaging(firebaseApp());
+        await withOneRetry(() =>
+          messaging.send({
+            token: fcmToken,
+            // Data-only message: the app handles it itself, even in the background.
+            data: { type: message.type, commandId: message.commandId },
+            android: {
+              // High priority is what lets the message wake a phone that is in Doze.
+              priority: "high",
+              ttl: ttlSeconds * 1000,
+            },
+          }),
+        );
       } catch (err) {
         if (err instanceof PushError) throw err;
         const code = (err as { code?: string }).code ?? "";

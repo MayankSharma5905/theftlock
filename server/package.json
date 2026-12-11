@@ -8,6 +8,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "test": "vitest run",
+    "e2e:server": "tsx test/e2eServer.ts",
+    "e2e": "postman collection run postman/theftlock-e2e.postman_collection.json",
     "prisma:migrate": "prisma migrate dev",
     "prisma:generate": "prisma generate"
   },

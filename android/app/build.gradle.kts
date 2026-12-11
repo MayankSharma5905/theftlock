@@ -5,14 +5,22 @@ plugins {
     id("com.google.gms.google-services")
 }
 
-// Default server address baked into the app. Override per machine in local.properties:
-//   theftlock.apiBaseUrl=http://192.168.1.20:4000/api/
-// It can also be changed on the phone, on the enrollment screen.
-val localProps = Properties().apply {
-    val file = rootProject.file("local.properties")
+fun loadProps(name: String) = Properties().apply {
+    val file = rootProject.file(name)
     if (file.exists()) file.inputStream().use { load(it) }
 }
-val defaultApiBaseUrl: String = localProps.getProperty("theftlock.apiBaseUrl") ?: "http://10.0.2.2:4000/api/"
+
+// Server address baked into the app, set per machine in local.properties (gitignored):
+//   theftlock.apiBaseUrl=http://192.168.1.20:4000/api/              (debug builds)
+//   theftlock.releaseApiBaseUrl=https://theftlock.example.com/api/  (release builds, must be HTTPS)
+// It can also be changed on the phone, on the enrollment screen.
+val localProps = loadProps("local.properties")
+val debugApiBaseUrl: String = localProps.getProperty("theftlock.apiBaseUrl") ?: "http://10.0.2.2:4000/api/"
+val releaseApiBaseUrl: String = localProps.getProperty("theftlock.releaseApiBaseUrl") ?: ""
+
+// Release signing key, from android/keystore.properties (gitignored). See README.
+val keystoreProps = loadProps("keystore.properties")
+val hasReleaseKey = keystoreProps.getProperty("storeFile") != null
 
 android {
     namespace = "com.theftlock.app"
@@ -24,8 +32,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
-
-        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"$defaultApiBaseUrl\"")
     }
 
     buildFeatures {
@@ -33,22 +39,50 @@ android {
         viewBinding = true
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             // Plain HTTP is allowed in debug builds only, for a server on your own network.
             manifestPlaceholders["usesCleartextTraffic"] = "true"
+            buildConfigField("String", "DEFAULT_API_BASE_URL", "\"$debugApiBaseUrl\"")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             manifestPlaceholders["usesCleartextTraffic"] = "false"
+            buildConfigField("String", "DEFAULT_API_BASE_URL", "\"$releaseApiBaseUrl\"")
+            // Unsigned without a key; such an APK can't be installed, which is the point.
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
         }
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// A release build that can't reach a server, or reaches it over plain HTTP, is useless or unsafe: stop early.
+val releaseUrlForCheck = releaseApiBaseUrl
+tasks.configureEach {
+    if (name == "preReleaseBuild") {
+        doFirst {
+            require(releaseUrlForCheck.startsWith("https://")) {
+                "Set theftlock.releaseApiBaseUrl=https://your-server/api/ in android/local.properties " +
+                    "before building a release (HTTPS is required)."
+            }
+        }
     }
 }
 

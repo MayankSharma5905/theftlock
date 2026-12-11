@@ -23,6 +23,8 @@ export class ApiError extends Error {
   }
 }
 
+export const TOKEN_STORAGE_KEYS = { access: ACCESS_KEY, refresh: REFRESH_KEY } as const;
+
 export const tokenStore = {
   get access() {
     return localStorage.getItem(ACCESS_KEY);
@@ -59,9 +61,13 @@ function refreshTokens(): Promise<boolean> {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken }),
       });
-      if (!res.ok) return false;
-      tokenStore.set(await res.json());
-      return true;
+      if (res.ok) {
+        tokenStore.set(await res.json());
+        return true;
+      }
+      // Another tab may have refreshed with the same token a moment earlier
+      // (the server rotates it). If so, its new tokens are already stored.
+      return tokenStore.refresh != null && tokenStore.refresh !== refreshToken;
     } catch {
       return false;
     }
@@ -71,7 +77,7 @@ function refreshTokens(): Promise<boolean> {
   return refreshing;
 }
 
-const NO_REFRESH = new Set(["/auth/login", "/auth/register", "/auth/refresh"]);
+const NO_REFRESH = new Set(["/auth/login", "/auth/register", "/auth/refresh", "/auth/logout"]);
 
 async function request<T>(method: string, path: string, body?: unknown, canRetry = true): Promise<T> {
   const headers: Record<string, string> = {};
@@ -91,6 +97,8 @@ async function request<T>(method: string, path: string, body?: unknown, canRetry
   }
 
   if (res.status === 401 && canRetry && !NO_REFRESH.has(path) && tokenStore.refresh) {
+    // Tokens changed while this request was in flight (another request or tab refreshed): just retry.
+    if (tokenStore.access && tokenStore.access !== access) return request<T>(method, path, body, false);
     if (await refreshTokens()) return request<T>(method, path, body, false);
     tokenStore.clear();
     sessionExpiredHandler();

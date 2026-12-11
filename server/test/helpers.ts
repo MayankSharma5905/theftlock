@@ -30,7 +30,7 @@ export const api = () => request(app);
 export async function resetDatabase() {
   push.reset();
   await prisma.$executeRawUnsafe(
-    'TRUNCATE "LocationReport", "Command", "EnrollmentCode", "Device", "User" CASCADE',
+    'TRUNCATE "LocationReport", "Command", "EnrollmentCode", "Device", "Session", "User" CASCADE',
   );
 }
 
@@ -41,6 +41,7 @@ export async function registerOwner(email = `owner-${crypto.randomUUID()}@exampl
     email,
     userId: res.body.user.id as string,
     accessToken: res.body.accessToken as string,
+    refreshToken: res.body.refreshToken as string,
     auth: { Authorization: `Bearer ${res.body.accessToken}` },
   };
 }

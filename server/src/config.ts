@@ -18,6 +18,15 @@ const EnvSchema = z.object({
   GOOGLE_APPLICATION_CREDENTIALS: z.string().default("./firebase-service-account.json"),
   /** How long a Locate/Alarm command stays valid if the phone hasn't answered. */
   COMMAND_TTL_SECONDS: z.coerce.number().int().min(30).max(86_400).default(600),
+  /**
+   * Set when running behind a reverse proxy (Nginx, Caddy, a cloud load balancer) so
+   * rate limits see the visitor's IP, not the proxy's: the number of proxies ("1"),
+   * or Express names/subnets ("loopback"). Leave unset when clients connect directly.
+   */
+  TRUST_PROXY: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v === "" ? undefined : /^\d+$/.test(v) ? Number(v) : v)),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

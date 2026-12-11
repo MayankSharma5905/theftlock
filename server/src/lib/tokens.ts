@@ -7,34 +7,46 @@ type TokenKind = "access" | "refresh";
 interface OwnerClaims {
   sub: string;
   typ: TokenKind;
+  /** Session id: lets the server revoke the tokens before they expire. */
+  sid: string;
+  exp: number;
+}
+
+export interface OwnerToken {
+  userId: string;
+  sessionId: string;
 }
 
 function secretFor(kind: TokenKind) {
   return kind === "access" ? config.JWT_ACCESS_SECRET : config.JWT_REFRESH_SECRET;
 }
 
-function sign(userId: string, kind: TokenKind) {
+function sign(userId: string, sessionId: string, kind: TokenKind) {
   const expiresIn = (kind === "access" ? config.ACCESS_TOKEN_TTL : config.REFRESH_TOKEN_TTL) as SignOptions["expiresIn"];
-  return jwt.sign({ typ: kind }, secretFor(kind), {
+  return jwt.sign({ typ: kind, sid: sessionId }, secretFor(kind), {
     subject: userId,
     expiresIn,
     algorithm: "HS256",
   });
 }
 
-export function issueOwnerTokens(userId: string) {
+/** Tokens for one session, plus when the refresh token (and so the session) expires. */
+export function issueOwnerTokens(userId: string, sessionId: string) {
+  const refreshToken = sign(userId, sessionId, "refresh");
+  const { exp } = jwt.decode(refreshToken) as OwnerClaims;
   return {
-    accessToken: sign(userId, "access"),
-    refreshToken: sign(userId, "refresh"),
+    accessToken: sign(userId, sessionId, "access"),
+    refreshToken,
+    expiresAt: new Date(exp * 1000),
   };
 }
 
-/** Returns the user id, or null if the token is invalid, expired, or of the wrong kind. */
-export function verifyOwnerToken(token: string, kind: TokenKind): string | null {
+/** Null if the token is invalid, expired, or of the wrong kind. Does not check revocation. */
+export function verifyOwnerToken(token: string, kind: TokenKind): OwnerToken | null {
   try {
     const claims = jwt.verify(token, secretFor(kind), { algorithms: ["HS256"] }) as OwnerClaims;
-    if (claims.typ !== kind || typeof claims.sub !== "string") return null;
-    return claims.sub;
+    if (claims.typ !== kind || typeof claims.sub !== "string" || typeof claims.sid !== "string") return null;
+    return { userId: claims.sub, sessionId: claims.sid };
   } catch {
     return null;
   }

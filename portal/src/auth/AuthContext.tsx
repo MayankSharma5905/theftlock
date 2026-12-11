@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, ApiError, onSessionExpired, tokenStore, type AuthResponse, type User } from "../api";
+import { api, ApiError, onSessionExpired, TOKEN_STORAGE_KEYS, tokenStore, type AuthResponse, type User } from "../api";
 
 type AuthState =
   | { status: "loading" }
@@ -11,7 +11,9 @@ interface AuthContextValue {
   state: AuthState;
   login(email: string, password: string): Promise<void>;
   register(email: string, password: string): Promise<void>;
-  logout(): void;
+  logout(): Promise<void>;
+  /** Ends every session of the account, on all browsers. Throws if the server can't be reached. */
+  logoutEverywhere(): Promise<void>;
   retry(): void;
 }
 
@@ -45,6 +47,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void restoreSession();
   }, [restoreSession]);
 
+  // Signing out (or in) in one tab applies to the others.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== TOKEN_STORAGE_KEYS.refresh && e.key !== null) return;
+      if (!tokenStore.refresh) setState({ status: "signedOut" });
+      else if (e.oldValue == null) void restoreSession();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [restoreSession]);
+
   const value = useMemo<AuthContextValue>(() => {
     const signIn = (res: AuthResponse) => {
       tokenStore.set(res);
@@ -54,7 +67,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       state,
       login: async (email, password) => signIn(await api.login(email, password)),
       register: async (email, password) => signIn(await api.register(email, password)),
-      logout: () => {
+      logout: async () => {
+        const refreshToken = tokenStore.refresh;
+        // Sign out locally first, so a slow or unreachable server never keeps you signed in.
+        tokenStore.clear();
+        setState({ status: "signedOut" });
+        if (refreshToken) await api.logout(refreshToken).catch(() => {});
+      },
+      logoutEverywhere: async () => {
+        await api.logoutAll();
         tokenStore.clear();
         setState({ status: "signedOut" });
       },
