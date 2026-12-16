@@ -14,6 +14,8 @@ const EnvSchema = z.object({
   ENROLLMENT_CODE_TTL_MINUTES: z.coerce.number().int().positive().default(15),
   HEARTBEAT_ONLINE_WINDOW_MINUTES: z.coerce.number().int().positive().default(20),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
+  /** Folder with the built portal (portal/dist). When set, this server also serves the website. */
+  PORTAL_DIR: z.string().optional(),
   /** Firebase service-account JSON, used to send push messages. */
   GOOGLE_APPLICATION_CREDENTIALS: z.string().default("./firebase-service-account.json"),
   /** How long a Locate/Alarm command stays valid if the phone hasn't answered. */

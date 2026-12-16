@@ -1,0 +1,8 @@
+{
+  "name": "theftlock",
+  "private": true,
+  "scripts": {
+    "android": "node scripts/android.mjs",
+    "android:build": "node scripts/android.mjs :app:assembleDebug"
+  }
+}

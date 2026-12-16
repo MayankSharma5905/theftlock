@@ -74,6 +74,17 @@ If the network blocks phone-to-PC traffic (common on phone hotspots), use the US
 
 Built with Gradle 9.4.1 and AGP 9.2.1. Newer AGP versions need Gradle 9.5+.
 
+## Deployment (Render)
+[`render.yaml`](render.yaml) runs everything as one web service plus PostgreSQL: the server also serves the built portal, so both share one HTTPS address. Every push to the `production` branch deploys.
+
+1. Render dashboard → New → Blueprint → this repo, branch `production`.
+2. In the service's Environment page, add a Secret File named `firebase-service-account.json` with the Firebase key. Without it, commands can't reach phones.
+3. Build the release APK (above) with the service's address as `theftlock.releaseApiBaseUrl`, copy it to `portal/public/theftlock.apk`, set `VITE_APK_URL` to `/theftlock.apk` in `render.yaml`, and push.
+
+Raise `versionCode` in `android/app/build.gradle.kts` for every APK you publish.
+
+The free plan is for trials only: the server sleeps after 15 idle minutes (about a minute to wake), and the **free database expires after 30 days and is deleted 14 days later**, with no backups. Switch both to a paid plan before relying on it.
+
 ## Scope
 - Visible app: has a launcher icon and a persistent notification. It is not hidden.
 - A device is bound only by entering a portal-issued enrollment code on the phone itself.

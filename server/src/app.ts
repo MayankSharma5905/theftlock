@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import { config } from "./config.js";
+import { servePortal } from "./lib/portal.js";
 import { errorHandler, notFoundHandler } from "./lib/errors.js";
 import { requireOwner } from "./middleware/auth.js";
 import { createLimiters } from "./middleware/rateLimit.js";
@@ -24,7 +25,16 @@ export function createApp(options: AppOptions = {}) {
   const app = express();
   app.disable("x-powered-by");
   if (config.TRUST_PROXY !== undefined) app.set("trust proxy", config.TRUST_PROXY);
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        // The portal's map tiles come from OpenStreetMap.
+        directives: { "img-src": ["'self'", "data:", "https://tile.openstreetmap.org"] },
+      },
+      // OpenStreetMap refuses tile requests without a Referer. This sends only the site's address, not the page.
+      referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+    }),
+  );
   app.use(cors({ origin: config.CORS_ORIGIN }));
   app.use(express.json({ limit: "100kb" }));
 
@@ -38,6 +48,8 @@ export function createApp(options: AppOptions = {}) {
 
   // Android app routes: /api/enroll, /api/heartbeat, /api/location, /api/commands/*
   app.use("/api", createDeviceRouter(limiters.enroll));
+
+  if (config.PORTAL_DIR) servePortal(app, config.PORTAL_DIR);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

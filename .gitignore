@@ -22,6 +22,8 @@ android/keystore.properties
 android/.idea/
 *.iml
 *.apk
+# The signed release that the portal offers for download
+!portal/public/theftlock.apk
 *.aab
 *.keystore
 *.jks

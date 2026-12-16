@@ -1,0 +1,43 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec. Setup steps are in README.md.
+services:
+  - type: web
+    name: theftlock
+    runtime: node
+    plan: free
+    region: singapore
+    branch: production
+    autoDeployTrigger: commit
+    # --include=dev: the build needs TypeScript, Vite and the Prisma CLI, which NODE_ENV=production would skip.
+    buildCommand: >-
+      npm ci --include=dev --prefix portal && npm run build --prefix portal &&
+      cd server && npm ci --include=dev && npx prisma generate && npm run build
+    # The free plan has no pre-deploy step, so migrations run right before the start.
+    startCommand: cd server && npx prisma migrate deploy && node dist/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 24.21.0
+      - key: DATABASE_URL
+        fromDatabase:
+          name: theftlock-db
+          property: connectionString
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: PORTAL_DIR
+        value: ../portal/dist
+      - key: TRUST_PROXY
+        value: "1"
+      # Upload this file under Environment > Secret Files.
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firebase-service-account.json
+
+databases:
+  - name: theftlock-db
+    plan: free
+    region: singapore
+    # Only services on Render can connect, not the internet.
+    ipAllowList: []
