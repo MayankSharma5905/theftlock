@@ -74,11 +74,11 @@ android {
 }
 
 // A release build that can't reach a server, or reaches it over plain HTTP, is useless or unsafe: stop early.
-val releaseUrlForCheck = releaseApiBaseUrl
 tasks.configureEach {
     if (name == "preReleaseBuild") {
+        val url = releaseApiBaseUrl // a local copy: the configuration cache can't store references to this script
         doFirst {
-            require(releaseUrlForCheck.startsWith("https://")) {
+            require(url.startsWith("https://")) {
                 "Set theftlock.releaseApiBaseUrl=https://your-server/api/ in android/local.properties " +
                     "before building a release (HTTPS is required)."
             }
