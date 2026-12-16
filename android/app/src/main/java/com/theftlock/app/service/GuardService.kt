@@ -2,11 +2,15 @@ package com.theftlock.app.service
 
 import android.annotation.SuppressLint
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -15,6 +19,7 @@ import com.theftlock.app.Permissions
 import com.theftlock.app.data.DeviceStore
 import com.theftlock.app.net.ApiClient
 import com.theftlock.app.work.HeartbeatWorker
+import com.theftlock.app.work.LocationBackWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,9 +39,86 @@ class GuardService : Service() {
     /** Command ids already handled, so a duplicate push doesn't run a command twice. */
     private val handled = LinkedHashSet<String>()
 
+    private var locationBack: Job? = null
+
+    /**
+     * Location was switched on or off. Android sends these broadcasts only to
+     * receivers registered at runtime (FLAG_RECEIVER_REGISTERED_ONLY), never
+     * to manifest receivers, so this always-running service listens for them.
+     */
+    private val locationSwitch = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!DeviceStore(context).isWatchingForLocation || !Permissions.isLocationOn(context)) return
+            if (locationBack?.isActive == true) return
+            val api = ApiClient.forDevice(context) ?: return
+            Log.i(TAG, "Location switched back on after a failed Locate; reporting")
+            locationBack = scope.launch {
+                delay(1_500L) // let the location providers come up
+                if (!Locator.reportUnprompted(this@GuardService, api)) LocationBackWorker.enqueue(this@GuardService)
+            }
+        }
+    }
+
+    /** Keeps the owner's message up while the phone is locked from the portal. Runtime-only broadcasts too. */
+    private val screenState = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON -> LostMode.onScreenOn(context)
+                Intent.ACTION_USER_PRESENT -> LostMode.end(context) // unlocked
+            }
+        }
+    }
+
+    private var batteryReport: Job? = null
+
+    /** Runs while live tracking is on. Only touched on the main thread. */
+    @Volatile private var tracker: Tracker? = null
+
+    /**
+     * The battery is running low: send the position while the phone still can.
+     * Android sends ACTION_BATTERY_LOW only to receivers registered at runtime.
+     */
+    private val batteryLow = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (batteryReport?.isActive == true) return
+            val api = ApiClient.forDevice(context) ?: return
+            Log.i(TAG, "Battery low; reporting location")
+            // Keeps the CPU awake until the report is out; the timeout is a safety net.
+            val wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TheftLock:BatteryLow")
+            wakeLock.acquire(BATTERY_REPORT_MAX_MS)
+            batteryReport = scope.launch {
+                try {
+                    // Not sent (e.g. no internet): the heartbeat tries again once there's a network.
+                    if (!Locator.reportRoutine(this@GuardService, api)) HeartbeatWorker.runNow(this@GuardService)
+                } finally {
+                    if (wakeLock.isHeld) wakeLock.release()
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        running = this
         alarm = AlarmPlayer(this)
+        val filter = IntentFilter().apply {
+            addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
+            addAction(LocationManager.MODE_CHANGED_ACTION)
+        }
+        // System broadcasts still reach a not-exported receiver.
+        ContextCompat.registerReceiver(this, locationSwitch, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(
+            this, batteryLow, IntentFilter(Intent.ACTION_BATTERY_LOW), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        // Exported, because USER_PRESENT comes from System UI, which isn't the system user: a
+        // not-exported receiver never gets it. Both are protected broadcasts, so apps can't fake them.
+        ContextCompat.registerReceiver(this, screenState, screenFilter, ContextCompat.RECEIVER_EXPORTED)
+        LostMode.endIfUnlocked(this) // it may have been unlocked while this service wasn't running
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -49,6 +131,7 @@ class GuardService : Service() {
             return START_NOT_STICKY
         }
 
+        syncTracking() // resumes tracking after a restart of the app or phone
         when (intent?.action) {
             ACTION_COMMAND -> {
                 val type = intent.getStringExtra(EXTRA_TYPE)
@@ -73,7 +156,8 @@ class GuardService : Service() {
         if (alarmRequested || alarm.isPlaying) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         if (types == 0) return false
 
-        val notification = if (alarmRequested || alarm.isPlaying) Notifications.alarm(this) else Notifications.guard(this)
+        val notification = if (alarmRequested || alarm.isPlaying) Notifications.alarm(this) 
+            else Notifications.guard(this, tracking = tracker != null)
         return try {
             ServiceCompat.startForeground(this, Notifications.GUARD_ID, notification, types)
             true
@@ -131,6 +215,22 @@ class GuardService : Service() {
         if (!enterForeground(alarmRequested = false)) stopSelf() // back to the normal notification
     }
 
+    /** Starts or stops live tracking to match what the owner last asked for. */
+    private fun syncTracking() {
+        val until = DeviceStore(this).trackingUntil
+        val current = tracker
+        if (until <= System.currentTimeMillis() || !Permissions.hasAnyLocation(this)) {
+            if (current == null) return
+            current.stop()
+            tracker = null
+        } else {
+            if (current != null && current.covers(until)) return
+            current?.stop()
+            tracker = Tracker(this, scope, until).also { it.start() }
+        }
+        enterForeground(alarmRequested = false) // the notification says whether tracking is on
+    }
+
     /** On start: report in and pick up any commands whose push message was missed. */
     private suspend fun checkIn() {
         val api = ApiClient.forDevice(this) ?: return
@@ -139,10 +239,22 @@ class GuardService : Service() {
             api.heartbeat(store.fcmToken)
             store.lastHeartbeatAt = System.currentTimeMillis()
         }
-        runCatching { api.pendingCommands() }.getOrNull()?.forEach { runCommand(it.type, it.id) }
+        runCatching { api.pendingCommands() }.getOrNull()?.forEach {
+            when (it.type) {
+                "LOCK" -> LostMode.answer(this, api, it.id, it.lock)
+                "TRACK_START", "TRACK_STOP" -> Tracking.answer(this, api, it.id, start = it.type == "TRACK_START")
+                else -> runCommand(it.type, it.id)
+            }
+        }
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(locationSwitch) }
+        runCatching { unregisterReceiver(screenState) }
+        runCatching { unregisterReceiver(batteryLow) }
+        running = null
+        tracker?.stop()
+        tracker = null
         alarm.stop()
         scope.cancel()
         super.onDestroy()
@@ -158,6 +270,20 @@ class GuardService : Service() {
 
         /** The alarm stops by itself after this long if no Stop command arrives. */
         private const val MAX_ALARM_MS = 5 * 60_000L
+
+        private const val BATTERY_REPORT_MAX_MS = 2 * 60_000L
+
+        /** The service while it's alive, so a change can reach it without asking Android to start it again. */
+        @Volatile private var running: GuardService? = null
+
+        val isTracking: Boolean get() = running?.tracker != null
+
+        /** Live tracking was switched on or off: tell the service, starting it if needed. Any thread. */
+        fun trackingChanged(context: Context) {
+            val service = running
+            if (service != null) service.scope.launch { service.syncTracking() }
+            else if (DeviceStore(context).isTrackingWanted) start(context)
+        }
 
         /** Starts protection. Needs location permission; no-op otherwise. Returns false if Android refused. */
         fun start(context: Context): Boolean {

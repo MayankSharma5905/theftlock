@@ -35,6 +35,40 @@ class DeviceStore(context: Context) {
         get() = prefs.getLong(KEY_LAST_HEARTBEAT, 0L)
         set(value) = prefs.edit { putLong(KEY_LAST_HEARTBEAT, value) }
 
+    /**
+     * Until this time (epoch ms), send a location on our own as soon as location
+     * is switched on: a Locate failed earlier because it was off.
+     */
+    var watchForLocationUntil: Long
+        get() = prefs.getLong(KEY_WATCH_LOCATION, 0L)
+        set(value) = prefs.edit { putLong(KEY_WATCH_LOCATION, value) }
+
+    val isWatchingForLocation: Boolean get() = watchForLocationUntil > System.currentTimeMillis()
+
+    /** Live tracking runs until this time (epoch ms); 0 when off. Change it through Tracking. */
+    var trackingUntil: Long
+        get() = prefs.getLong(KEY_TRACKING_UNTIL, 0L)
+        set(value) = prefs.edit { putLong(KEY_TRACKING_UNTIL, value) }
+
+    val isTrackingWanted: Boolean get() = trackingUntil > System.currentTimeMillis()
+
+    /** Set while the owner has the phone locked from the portal; null once it's unlocked. */
+    var lockInfo: LockInfo?
+        get() {
+            val message = prefs.getString(KEY_LOCK_MESSAGE, null) ?: return null
+            val phone = prefs.getString(KEY_LOCK_PHONE, null) ?: return null
+            return LockInfo(message, phone)
+        }
+        set(value) = prefs.edit {
+            putString(KEY_LOCK_MESSAGE, value?.message)
+            putString(KEY_LOCK_PHONE, value?.phone)
+        }
+
+    /** The last LOCK command carried out, so a repeated delivery doesn't lock the phone again. */
+    var lastLockCommandId: String?
+        get() = prefs.getString(KEY_LAST_LOCK_COMMAND, null)
+        set(value) = prefs.edit { putString(KEY_LAST_LOCK_COMMAND, value) }
+
     fun saveEnrollment(deviceId: String, deviceName: String, deviceToken: String, apiBaseUrl: String, fcmToken: String) {
         prefs.edit {
             putString(KEY_TOKEN, SecretBox.encrypt(deviceToken))
@@ -43,6 +77,7 @@ class DeviceStore(context: Context) {
             putString(KEY_API_BASE_URL, normalizeBaseUrl(apiBaseUrl))
             putString(KEY_FCM_TOKEN, fcmToken)
             putBoolean(KEY_TOKEN_REJECTED, false)
+            putLong(KEY_TRACKING_UNTIL, 0L) // the server says at the next check-in if it's on
             putLong(KEY_LAST_HEARTBEAT, System.currentTimeMillis())
         }
     }
@@ -55,6 +90,11 @@ class DeviceStore(context: Context) {
         private const val KEY_FCM_TOKEN = "fcmToken"
         private const val KEY_TOKEN_REJECTED = "tokenRejected"
         private const val KEY_LAST_HEARTBEAT = "lastHeartbeatAt"
+        private const val KEY_WATCH_LOCATION = "watchForLocationUntil"
+        private const val KEY_TRACKING_UNTIL = "trackingUntil"
+        private const val KEY_LOCK_MESSAGE = "lockMessage"
+        private const val KEY_LOCK_PHONE = "lockPhone"
+        private const val KEY_LAST_LOCK_COMMAND = "lastLockCommandId"
 
         fun normalizeBaseUrl(url: String): String {
             val trimmed = url.trim()

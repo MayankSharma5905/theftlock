@@ -6,8 +6,9 @@ import android.content.Intent
 import com.theftlock.app.R
 
 /**
- * Device admin with no policies. Its only effect: Android won't uninstall the
- * app until this is turned off in Settings, which adds a step for a thief.
+ * Device admin with one policy: locking the screen (see LostMode). It also means
+ * Android won't uninstall the app until this is turned off in Settings, which
+ * adds a step for a thief.
  */
 class AdminReceiver : DeviceAdminReceiver() {
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence =

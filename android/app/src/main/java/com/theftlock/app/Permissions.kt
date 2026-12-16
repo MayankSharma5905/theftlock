@@ -1,6 +1,8 @@
 package com.theftlock.app
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.app.admin.DeviceAdminInfo
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
@@ -8,6 +10,7 @@ import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Build
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import com.theftlock.app.admin.AdminReceiver
@@ -39,6 +42,21 @@ object Permissions {
 
     fun adminComponent(context: Context) = ComponentName(context, AdminReceiver::class.java)
 
-    fun isDeviceAdmin(context: Context) =
-        context.getSystemService(DevicePolicyManager::class.java).isAdminActive(adminComponent(context))
+    /**
+     * Device admin is on and includes locking the screen. Phones that turned it on
+     * in an older app version, without the lock policy, have to confirm it again.
+     */
+    fun canLock(context: Context): Boolean {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        val admin = adminComponent(context)
+        return dpm.isAdminActive(admin) && dpm.hasGrantedPolicy(admin, DeviceAdminInfo.USES_POLICY_FORCE_LOCK)
+    }
+
+    /** "Display over other apps": lets the owner's message open over the lock screen from the background. */
+    fun canShowOverLock(context: Context) = Settings.canDrawOverlays(context)
+
+    fun canCall(context: Context) = granted(context, Manifest.permission.CALL_PHONE)
+
+    /** The phone has a PIN, pattern or password. Without one, locking it stops nobody. */
+    fun hasSecureLock(context: Context) = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
 }

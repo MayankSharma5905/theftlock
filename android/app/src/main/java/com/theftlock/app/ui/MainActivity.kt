@@ -13,6 +13,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -22,6 +23,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
+import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
+import com.google.android.gms.location.Priority
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -35,6 +41,7 @@ import com.theftlock.app.databinding.ItemCheckBinding
 import com.theftlock.app.net.ApiClient
 import com.theftlock.app.net.ApiException
 import com.theftlock.app.service.GuardService
+import com.theftlock.app.service.LostMode
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -74,8 +81,18 @@ class MainActivity : AppCompatActivity() {
             refresh()
         }
 
+    private val callPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) openSettingsIfBlocked(Manifest.permission.CALL_PHONE)
+            refresh()
+        }
+
     /** Returning from a system screen (battery, device admin, app settings). */
     private val systemScreen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refresh() }
+
+    /** Google Play services' one-tap "turn on location (and Location Accuracy)" dialog. */
+    private val locationSettingsDialog =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { refresh() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -101,16 +118,28 @@ class MainActivity : AppCompatActivity() {
             refresh()
         }
 
-        handleDeepLink(intent)
+        handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action == ACTION_STOP_ALARM) {
+            // Reached from the alarm notification's Stop button, which needs the phone unlocked.
+            startService(Intent(this, GuardService::class.java).setAction(GuardService.ACTION_STOP_ALARM_LOCAL))
+            toast(R.string.alarm_stopped)
+            setIntent(Intent(this, MainActivity::class.java)) // don't stop again on rotation
+            return
+        }
         handleDeepLink(intent)
     }
 
     override fun onResume() {
         super.onResume()
+        LostMode.endIfUnlocked(this)
         refresh()
     }
 
@@ -214,6 +243,7 @@ class MainActivity : AppCompatActivity() {
         val body: Int,
         val isOn: Boolean,
         val canEnable: Boolean = true,
+        val action: Int = R.string.allow,
         val enable: () -> Unit,
     )
 
@@ -232,15 +262,27 @@ class MainActivity : AppCompatActivity() {
                 askBackgroundLocation()
             })
         }
+        add(Check(R.string.check_location_on, R.string.check_location_on_body, Permissions.isLocationOn(this@MainActivity)) {
+            turnOnLocation()
+        })
         add(Check(R.string.check_battery, R.string.check_battery_body, Permissions.ignoresBatteryOptimizations(this@MainActivity)) {
             requestBatteryExemption()
         })
-        add(Check(R.string.check_admin, R.string.check_admin_body, Permissions.isDeviceAdmin(this@MainActivity)) {
+        add(Check(R.string.check_admin, R.string.check_admin_body, Permissions.canLock(this@MainActivity)) {
             systemScreen.launch(
                 Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                     .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, Permissions.adminComponent(this@MainActivity))
                     .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, getString(R.string.admin_explanation)),
             )
+        })
+        add(Check(R.string.check_pin, R.string.check_pin_body, Permissions.hasSecureLock(this@MainActivity), action = R.string.set_up) {
+            systemScreen.launch(Intent(DevicePolicyManager.ACTION_SET_NEW_PASSWORD))
+        })
+        add(Check(R.string.check_overlay, R.string.check_overlay_body, Permissions.canShowOverLock(this@MainActivity)) {
+            systemScreen.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()))
+        })
+        add(Check(R.string.check_call, R.string.check_call_body, Permissions.canCall(this@MainActivity)) {
+            callPermission.launch(Manifest.permission.CALL_PHONE)
         })
     }
 
@@ -273,6 +315,7 @@ class MainActivity : AppCompatActivity() {
             row.checkDone.isVisible = check.isOn
             row.checkAllow.isVisible = !check.isOn
             row.checkAllow.isEnabled = check.canEnable
+            row.checkAllow.setText(check.action)
             row.checkAllow.setOnClickListener { check.enable() }
             b.checklist.addView(row.root)
         }
@@ -291,6 +334,27 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    /**
+     * Asks Play services to switch on location with high accuracy (GPS + Wi-Fi/cell
+     * positioning). The user confirms with one tap; if that dialog isn't available,
+     * opens the Location settings screen instead.
+     */
+    private fun turnOnLocation() {
+        val request = LocationSettingsRequest.Builder()
+            .addLocationRequest(LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 10_000L).build())
+            .setAlwaysShow(true)
+            .build()
+        LocationServices.getSettingsClient(this).checkLocationSettings(request)
+            .addOnSuccessListener { refresh() }
+            .addOnFailureListener { e ->
+                if (e is ResolvableApiException) {
+                    locationSettingsDialog.launch(IntentSenderRequest.Builder(e.resolution).build())
+                } else {
+                    systemScreen.launch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                }
+            }
     }
 
     @SuppressLint("BatteryLife") // Exemption is core to an anti-theft app; the user confirms it.
@@ -317,4 +381,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(res: Int) = Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+
+    companion object {
+        const val ACTION_STOP_ALARM = "com.theftlock.app.action.STOP_ALARM_FROM_NOTIFICATION"
+    }
 }

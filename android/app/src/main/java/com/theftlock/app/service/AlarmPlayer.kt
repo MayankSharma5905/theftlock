@@ -5,6 +5,8 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -19,10 +21,23 @@ import android.provider.Settings
  */
 class AlarmPlayer(private val context: Context) {
     private val audio = context.getSystemService(AudioManager::class.java)
+    private val handler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
     private var previousVolume: Int? = null
 
     val isPlaying: Boolean get() = player != null
+
+    /** Turning the volume down with the side buttons doesn't silence the alarm: it goes straight back up. */
+    private val keepLoud = object : Runnable {
+        override fun run() {
+            if (player == null) return
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            if (audio.getStreamVolume(AudioManager.STREAM_ALARM) < max) {
+                audio.setStreamVolume(AudioManager.STREAM_ALARM, max, 0)
+            }
+            handler.postDelayed(this, 1_000L)
+        }
+    }
 
     fun start() {
         if (player != null) return
@@ -47,9 +62,11 @@ class AlarmPlayer(private val context: Context) {
             start()
         }
         vibrator()?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 400), 0))
+        handler.postDelayed(keepLoud, 1_000L)
     }
 
     fun stop() {
+        handler.removeCallbacks(keepLoud)
         player?.runCatching { stop(); release() }
         player = null
         vibrator()?.cancel()

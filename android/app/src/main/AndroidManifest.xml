@@ -22,6 +22,11 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Lock: show the owner's message over the lock screen, and let it call the owner's number only. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
     <application
         android:name=".TheftLockApp"
         android:allowBackup="false"
@@ -49,6 +54,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.LostModeActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity="" />
+
         <service
             android:name=".service.GuardService"
             android:exported="false"
@@ -71,7 +83,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- While active, Android won't uninstall the app until the owner turns this off. -->
+        <!-- While active, the portal can lock the phone, and Android won't uninstall the app until the owner turns this off. -->
         <receiver
             android:name=".admin.AdminReceiver"
             android:exported="true"
