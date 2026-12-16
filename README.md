@@ -1,6 +1,6 @@
 # TheftLock
 
-Device recovery system for phones you own: register a device in the web portal, install the Android app, and if the phone is lost, locate it or sound an alarm remotely.
+Device recovery system for phones you own: register a device in the web portal, install the Android app, and if the phone is lost, locate it, follow it live, sound an alarm, or lock it with a message and a number to call.
 
 | Directory  | What it is                                         |
 |------------|----------------------------------------------------|

@@ -3,7 +3,7 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import { api, ApiError, type Device, type Enrollment } from "../api";
 import { EnrollmentPanel } from "../components/EnrollmentPanel";
 import { FindPhonePanel } from "../components/FindPhonePanel";
-import { Alert, Spinner, StatusBadge } from "../components/ui";
+import { Alert, BatteryBadge, Spinner, StatusBadge } from "../components/ui";
 import { useNow } from "../hooks/useNow";
 import { useResource } from "../hooks/useResource";
 import { errorMessage, formatDateTime, formatImei, timeAgo } from "../lib/format";
@@ -76,7 +76,12 @@ export function DeviceDetailPage() {
 
       <div className="page-head">
         <div>
-          <h1>{device.name}</h1>
+          <div className="name-row">
+            <h1>{device.name}</h1>
+            {device.battery && (
+              <BatteryBadge battery={device.battery} stale={device.connection !== "ONLINE"} now={now} />
+            )}
+          </div>
           <p className="muted">{device.model} · {device.os} {device.androidVersion}</p>
         </div>
         <StatusBadge connection={device.connection} />
@@ -113,7 +118,7 @@ export function DeviceDetailPage() {
           </section>
         ))}
 
-      {device.status !== "PENDING" && <FindPhonePanel device={device} now={now} />}
+      {device.status !== "PENDING" && <FindPhonePanel key={device.id} device={device} now={now} onChanged={reload} />}
 
       <section className="card">
         <h2>Details</h2>

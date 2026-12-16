@@ -19,7 +19,17 @@ const NewDeviceBody = z.object({
   androidVersion: text(20),
 });
 
-const AlarmBody = z.object({ action: z.enum(["start", "stop"]) });
+/** For the alarm and for live tracking. */
+const SwitchBody = z.object({ action: z.enum(["start", "stop"]) });
+
+const LockBody = z.object({
+  message: text(200),
+  // Digits only (with an optional +), so it can never be a "*#…" code the phone would run.
+  phone: z
+    .string()
+    .transform((s) => s.replace(/[\s().-]/g, ""))
+    .refine((s) => /^\+?[0-9]{6,15}$/.test(s), "Enter a valid phone number, e.g. +91 98765 43210"),
+});
 
 const limitQuery = (fallback: number, max: number) =>
   z.object({ limit: z.coerce.number().int().min(1).max(max).default(fallback) });
@@ -55,9 +65,20 @@ export function createDevicesRouter(push: PushSender, commandLimiter: RequestHan
   });
 
   router.post<{ id: string }>("/:id/alarm", commandLimiter, async (req, res) => {
-    const { action } = AlarmBody.parse(req.body);
+    const { action } = SwitchBody.parse(req.body);
     const type = action === "start" ? "ALARM_START" : "ALARM_STOP";
     const command = await commands.sendCommand(push, ownerId(req), req.params.id, type);
+    res.status(201).json({ command });
+  });
+
+  router.post<{ id: string }>("/:id/tracking", commandLimiter, async (req, res) => {
+    const { action } = SwitchBody.parse(req.body);
+    res.status(201).json(await commands.setTracking(push, ownerId(req), req.params.id, action === "start"));
+  });
+
+  router.post<{ id: string }>("/:id/lock", commandLimiter, async (req, res) => {
+    const lock = LockBody.parse(req.body);
+    const command = await commands.sendCommand(push, ownerId(req), req.params.id, "LOCK", lock);
     res.status(201).json({ command });
   });
 

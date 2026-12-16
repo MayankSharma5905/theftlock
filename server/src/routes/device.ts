@@ -10,8 +10,17 @@ const EnrollBody = z.object({
   fingerprint: z.string().min(1).max(512),
 });
 
+/** Optional on every report from the phone: its battery right now. */
+const Battery = z
+  .object({
+    level: z.number().int().min(0).max(100),
+    charging: z.boolean(),
+  })
+  .optional();
+
 const HeartbeatBody = z.object({
   fcmToken: z.string().min(1).max(4096).optional(),
+  battery: Battery,
 });
 
 /** Phone clocks can drift a little; anything further in the future is a bad timestamp. */
@@ -26,11 +35,13 @@ const LocationBody = z.object({
     .datetime({ offset: true })
     .transform((s) => new Date(s))
     .refine((d) => d.getTime() <= Date.now() + MAX_CLOCK_SKEW_MS, "capturedAt is in the future"),
+  battery: Battery,
 });
 
 const AckBody = z.object({
   status: z.enum(["DELIVERED", "DONE", "FAILED"]),
   error: z.string().trim().min(1).max(500).optional(),
+  battery: Battery,
 });
 
 /** Routes called by the Android app. */
@@ -43,14 +54,15 @@ export function createDeviceRouter(enrollLimiter: RequestHandler) {
   });
 
   router.post("/heartbeat", requireDevice, async (req, res) => {
-    const { fcmToken } = HeartbeatBody.parse(req.body ?? {});
-    await devices.recordHeartbeat(currentDevice(req).id, fcmToken);
-    res.status(204).end();
+    const { fcmToken, battery } = HeartbeatBody.parse(req.body ?? {});
+    await devices.recordHeartbeat(currentDevice(req).id, fcmToken, battery);
+    res.json({ trackingUntil: devices.trackingUntilOf(currentDevice(req)) });
   });
 
   router.post("/location", requireDevice, async (req, res) => {
     const input = LocationBody.parse(req.body);
-    res.status(201).json({ location: await commands.recordLocation(currentDevice(req), input) });
+    const location = await commands.recordLocation(currentDevice(req), input);
+    res.status(201).json({ location, trackingUntil: devices.trackingUntilOf(currentDevice(req)) });
   });
 
   router.get("/commands/pending", requireDevice, async (req, res) => {
@@ -58,8 +70,8 @@ export function createDeviceRouter(enrollLimiter: RequestHandler) {
   });
 
   router.post<{ id: string }>("/commands/:id/ack", requireDevice, async (req, res) => {
-    const { status, error } = AckBody.parse(req.body);
-    await commands.ackCommand(currentDevice(req), req.params.id, status, error);
+    const { status, error, battery } = AckBody.parse(req.body);
+    await commands.ackCommand(currentDevice(req), req.params.id, status, error, battery);
     res.status(204).end();
   });
 

@@ -343,7 +343,8 @@ kbd {
   font-weight: 580;
   font-size: 0.9rem;
 }
-.field input {
+.field input,
+.field textarea {
   font: inherit;
   color: var(--text);
   background: var(--surface);
@@ -356,7 +357,11 @@ kbd {
   color: var(--muted);
   opacity: 0.7;
 }
-.field input:focus-visible {
+.field textarea {
+  resize: vertical;
+}
+.field input:focus-visible,
+.field textarea:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 0;
   border-color: transparent;
@@ -385,6 +390,28 @@ kbd {
   justify-content: flex-end;
   gap: 0.6rem;
   padding-top: 0.25rem;
+}
+
+/* ---------- Dialog ---------- */
+
+.dialog {
+  width: min(460px, calc(100vw - 2rem));
+  padding: 1.4rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+.dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+.dialog p {
+  margin: 0;
 }
 
 /* ---------- Alerts, spinner ---------- */
@@ -466,6 +493,44 @@ kbd {
 .badge-disabled {
   color: var(--danger);
   background: var(--danger-bg);
+}
+
+/* ---------- Battery ---------- */
+
+/* A device name with its battery level beside it. */
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ok);
+}
+.battery svg {
+  flex: none;
+}
+.battery-charging {
+  color: var(--ok);
+}
+.battery-warn {
+  color: var(--warn);
+}
+.battery-low {
+  color: var(--danger);
+}
+/* Phone offline: this is the last known level, not the current one. */
+.battery-stale {
+  color: var(--idle);
+  font-weight: 500;
 }
 
 /* ---------- Device list ---------- */
@@ -655,6 +720,29 @@ kbd {
   justify-content: center;
   background: var(--surface-2);
 }
+/* "Go to current location" button, styled like Leaflet's own zoom buttons. */
+.map .map-recenter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: #fff;
+  color: #333;
+  cursor: pointer;
+}
+.map .map-recenter:hover {
+  background: #f4f4f4;
+  color: var(--accent);
+}
+.map .map-recenter:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .map .map-current {
   fill: var(--accent);
   fill-opacity: 1;
@@ -696,7 +784,8 @@ kbd {
   font-size: 0.92rem;
   margin-top: -0.3rem;
 }
-.no-location {
+.no-location,
+.rough-hint {
   margin: 0;
 }
 

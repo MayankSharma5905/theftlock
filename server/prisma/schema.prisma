@@ -18,6 +18,9 @@ enum CommandType {
   LOCATE
   ALARM_START
   ALARM_STOP
+  LOCK
+  TRACK_START
+  TRACK_STOP
 }
 
 enum CommandStatus {
@@ -70,6 +73,12 @@ model Device {
   lastLng          Float?
   lastAccuracy     Float?
   lastLocatedAt    DateTime?
+  /// Battery as of batteryAt: percent 0-100, and whether it was plugged in.
+  batteryLevel     Int?
+  batteryCharging  Boolean?
+  batteryAt        DateTime?
+  /// Live tracking was switched on by the owner and runs until this time; null when off.
+  trackingUntil    DateTime?
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 
@@ -98,6 +107,9 @@ model Command {
   type        CommandType
   status      CommandStatus   @default(PENDING)
   error       String?
+  /// LOCK only: what the locked phone shows, and the one number it can call.
+  lockMessage String?
+  lockPhone   String?
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
   locations   LocationReport[]

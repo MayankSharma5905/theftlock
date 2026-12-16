@@ -7,6 +7,8 @@ import type { PushMessage, PushSender } from "../src/services/push.js";
 export class FakePush implements PushSender {
   sent: { token: string; message: PushMessage; ttlSeconds: number }[] = [];
   failWith?: Error;
+  /** Runs before send() returns, e.g. to play a phone that answers faster than Firebase replies. */
+  duringSend?: (message: PushMessage) => Promise<void>;
 
   async send(token: string, message: PushMessage, ttlSeconds: number) {
     if (this.failWith) {
@@ -15,11 +17,13 @@ export class FakePush implements PushSender {
       throw err;
     }
     this.sent.push({ token, message, ttlSeconds });
+    await this.duringSend?.(message);
   }
 
   reset() {
     this.sent = [];
     this.failWith = undefined;
+    this.duringSend = undefined;
   }
 }
 

@@ -23,7 +23,19 @@ export interface Device {
   connection: Connection;
   lastSeenAt: string | null;
   lastLocation: { lat: number; lng: number; accuracy: number | null; locatedAt: string | null } | null;
+  /** Last battery state the phone reported; null until it has reported one. */
+  battery: Battery | null;
+  /** Live tracking is on until this time; null when off. */
+  trackingUntil: string | null;
   createdAt: string;
+}
+
+export interface Battery {
+  /** Percent, 0–100. */
+  level: number;
+  /** Plugged in to a charger. */
+  charging: boolean;
+  updatedAt: string;
 }
 
 export interface Enrollment {
@@ -32,7 +44,7 @@ export interface Enrollment {
   expiresAt: string;
 }
 
-export type CommandType = "LOCATE" | "ALARM_START" | "ALARM_STOP";
+export type CommandType = "LOCATE" | "ALARM_START" | "ALARM_STOP" | "LOCK" | "TRACK_START" | "TRACK_STOP";
 /** PENDING → SENT (push accepted by Firebase) → DELIVERED (phone got it) → DONE | FAILED. EXPIRED = never finished. */
 export type CommandStatus = "PENDING" | "SENT" | "DELIVERED" | "DONE" | "FAILED" | "EXPIRED";
 
@@ -54,6 +66,13 @@ export interface Command {
   createdAt: string;
   updatedAt: string;
   location: LocationReport | null;
+  /** For LOCK: what the locked phone shows. */
+  lock: LockInfo | null;
+}
+
+export interface LockInfo {
+  message: string;
+  phone: string;
 }
 
 export interface NewDeviceInput {

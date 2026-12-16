@@ -33,8 +33,29 @@ export function toDeviceView(device: Device, now = new Date()) {
       device.lastLat != null && device.lastLng != null
         ? { lat: device.lastLat, lng: device.lastLng, accuracy: device.lastAccuracy, locatedAt: device.lastLocatedAt }
         : null,
+    battery:
+      device.batteryLevel != null && device.batteryAt != null
+        ? { level: device.batteryLevel, charging: device.batteryCharging ?? false, updatedAt: device.batteryAt }
+        : null,
+    trackingUntil: trackingUntilOf(device, now),
     createdAt: device.createdAt,
   };
+}
+
+/** When live tracking ends, or null if it's off or already over. Sent to the portal and to the phone. */
+export function trackingUntilOf(device: Device, now = new Date()) {
+  return device.trackingUntil && device.trackingUntil > now ? device.trackingUntil : null;
+}
+
+/** Battery state the phone sends along with its heartbeats, locations and acks. */
+export interface BatteryInput {
+  level: number;
+  charging: boolean;
+}
+
+/** Device columns to update for a battery report; empty when the phone sent none. */
+export function batteryData(battery?: BatteryInput) {
+  return battery ? { batteryLevel: battery.level, batteryCharging: battery.charging, batteryAt: new Date() } : {};
 }
 
 function connectionOf(device: Device, now: Date): Connection {
@@ -140,9 +161,9 @@ export async function findDeviceByToken(token: string) {
   });
 }
 
-export async function recordHeartbeat(deviceId: string, fcmToken?: string) {
+export async function recordHeartbeat(deviceId: string, fcmToken?: string, battery?: BatteryInput) {
   await prisma.device.update({
     where: { id: deviceId },
-    data: { lastSeenAt: new Date(), ...(fcmToken ? { fcmToken } : {}) },
+    data: { lastSeenAt: new Date(), ...(fcmToken ? { fcmToken } : {}), ...batteryData(battery) },
   });
 }

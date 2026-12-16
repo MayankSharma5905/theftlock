@@ -2,6 +2,7 @@ import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { prisma } from "../src/db.js";
+import { purgeOldLocations } from "../src/services/commandService.js";
 import { PushError } from "../src/services/push.js";
 import { api, createDevice, enrolledDevice, push, registerOwner, resetDatabase } from "./helpers.js";
 
@@ -31,6 +32,18 @@ describe("POST /api/devices/:id/locate", () => {
     expect(push.sent).toEqual([
       { token: "fcm-token-abc", message: { type: "LOCATE", commandId: command.id }, ttlSeconds: 600 },
     ]);
+  });
+
+  it("keeps DONE when the phone answers before Firebase's reply arrives", async () => {
+    const { owner, deviceId, deviceAuth } = await enrolledDevice();
+    push.duringSend = async (message) => {
+      const res = await api().post("/api/location").set(deviceAuth).send(fix({ commandId: message.commandId }));
+      expect(res.status).toBe(201);
+    };
+    const command = await locate(owner, deviceId);
+    expect(command.status).toBe("DONE");
+    const stored = await api().get(`/api/devices/${deviceId}/commands/${command.id}`).set(owner.auth);
+    expect(stored.body.command.status).toBe("DONE");
   });
 
   it("refuses a device whose app hasn't enrolled yet", async () => {
@@ -86,6 +99,102 @@ describe("POST /api/devices/:id/alarm", () => {
   });
 });
 
+describe("POST /api/devices/:id/tracking", () => {
+  const track = (owner: { auth: Record<string, string> }, deviceId: string, action: string) =>
+    api().post(`/api/devices/${deviceId}/tracking`).set(owner.auth).send({ action });
+  const heartbeat = async (deviceAuth: Record<string, string>) =>
+    (await api().post("/api/heartbeat").set(deviceAuth).send({})).body.trackingUntil;
+
+  it("switches tracking on and off, and tells the phone in every reply", async () => {
+    const { owner, deviceId, deviceAuth } = await enrolledDevice();
+    expect(await heartbeat(deviceAuth)).toBeNull();
+
+    const start = await track(owner, deviceId, "start");
+    expect(start.status).toBe(201);
+    expect(start.body.command).toMatchObject({ type: "TRACK_START", status: "SENT" });
+    const hours = (new Date(start.body.trackingUntil).getTime() - Date.now()) / 3_600_000;
+    expect(hours).toBeCloseTo(24, 1);
+    expect(await heartbeat(deviceAuth)).toBe(start.body.trackingUntil);
+    const posted = await api().post("/api/location").set(deviceAuth).send(fix());
+    expect(posted.body.trackingUntil).toBe(start.body.trackingUntil);
+    const view = await api().get(`/api/devices/${deviceId}`).set(owner.auth);
+    expect(view.body.device.trackingUntil).toBe(start.body.trackingUntil);
+
+    const stop = await track(owner, deviceId, "stop");
+    expect(stop.body).toMatchObject({ command: { type: "TRACK_STOP" }, trackingUntil: null });
+    expect(await heartbeat(deviceAuth)).toBeNull();
+    expect(push.sent.map((s) => s.message.type)).toEqual(["TRACK_START", "TRACK_STOP"]);
+  });
+
+  it("still reaches the phone at its next check-in when the push fails", async () => {
+    const { owner, deviceId, deviceAuth } = await enrolledDevice();
+    push.failWith = new PushError("nope");
+    const start = await track(owner, deviceId, "start");
+    expect(start.body.command.status).toBe("FAILED");
+    expect(await heartbeat(deviceAuth)).toBe(start.body.trackingUntil);
+  });
+
+  it("is off once its time is over", async () => {
+    const { owner, deviceId, deviceAuth } = await enrolledDevice();
+    await track(owner, deviceId, "start");
+    await prisma.device.update({ where: { id: deviceId }, data: { trackingUntil: new Date(Date.now() - 1000) } });
+    expect(await heartbeat(deviceAuth)).toBeNull();
+  });
+
+  it("refuses a bad action, another owner, and a phone that isn't connected", async () => {
+    const { owner, deviceId, deviceAuth } = await enrolledDevice();
+    expect((await track(owner, deviceId, "maybe")).status).toBe(400);
+    const stranger = await registerOwner();
+    expect((await track(stranger, deviceId, "start")).status).toBe(404);
+    const pending = await createDevice(stranger.auth, 2);
+    expect((await track(stranger, pending.deviceId, "start")).status).toBe(409);
+    expect(await heartbeat(deviceAuth)).toBeNull();
+    expect(push.sent).toHaveLength(0);
+  });
+});
+
+describe("POST /api/devices/:id/lock", () => {
+  const body = { message: " Lost phone. Please call me. ", phone: "+91 98765-43210" };
+  const lock = { message: "Lost phone. Please call me.", phone: "+919876543210" };
+
+  it("sends the message and number to the phone, and lists them if the push was missed", async () => {
+    const { owner, deviceId, deviceAuth } = await enrolledDevice();
+    const res = await api().post(`/api/devices/${deviceId}/lock`).set(owner.auth).send(body);
+    expect(res.status).toBe(201);
+    const { command } = res.body;
+    expect(command).toMatchObject({ type: "LOCK", status: "SENT", lock });
+    expect(push.sent.map((s) => s.message)).toEqual([{ type: "LOCK", commandId: command.id, lock }]);
+
+    const pending = await api().get("/api/commands/pending").set(deviceAuth);
+    expect(pending.body.commands).toMatchObject([{ id: command.id, type: "LOCK", lock }]);
+
+    await api().post(`/api/commands/${command.id}/ack`).set(deviceAuth).send({ status: "DONE" });
+    const after = await api().get(`/api/devices/${deviceId}/commands/${command.id}`).set(owner.auth);
+    expect(after.body.command.status).toBe("DONE");
+  });
+
+  it.each([
+    ["no message", { ...body, message: "  " }],
+    ["a message that is too long", { ...body, message: "x".repeat(201) }],
+    ["no number", { message: body.message }],
+    ["letters in the number", { ...body, phone: "call me" }],
+    ["a dialer code", { ...body, phone: "*#06#123456" }],
+  ])("rejects %s", async (_name, bad) => {
+    const { owner, deviceId } = await enrolledDevice();
+    const res = await api().post(`/api/devices/${deviceId}/lock`).set(owner.auth).send(bad);
+    expect(res.status).toBe(400);
+    expect(push.sent).toHaveLength(0);
+  });
+
+  it("returns 404 for another owner's device", async () => {
+    const { deviceId } = await enrolledDevice();
+    const stranger = await registerOwner();
+    const res = await api().post(`/api/devices/${deviceId}/lock`).set(stranger.auth).send(body);
+    expect(res.status).toBe(404);
+    expect(push.sent).toHaveLength(0);
+  });
+});
+
 describe("POST /api/location", () => {
   it("answers a LOCATE command: stores the fix, completes the command, updates the device", async () => {
     const { owner, deviceId, deviceAuth } = await enrolledDevice();
@@ -117,6 +226,42 @@ describe("POST /api/location", () => {
     expect(device.body.device.lastLocation.lat).toBe(10);
     const history = await api().get(`/api/devices/${deviceId}/locations`).set(owner.auth);
     expect(history.body.locations.map((l: { lat: number }) => l.lat)).toEqual([10, 20]);
+  });
+
+  it("accepts a routine fix without a command, and leaves an open LOCATE open", async () => {
+    const { owner, deviceId, deviceAuth } = await enrolledDevice();
+    const command = await locate(owner, deviceId);
+    const res = await api()
+      .post("/api/location")
+      .set(deviceAuth)
+      .send(fix({ battery: { level: 14, charging: false } }));
+    expect(res.status).toBe(201);
+    expect(res.body.location.commandId).toBeNull();
+
+    const { device } = (await api().get(`/api/devices/${deviceId}`).set(owner.auth)).body;
+    expect(device).toMatchObject({ lastLocation: { lat: 28.6139 }, battery: { level: 14, charging: false } });
+    const after = await api().get(`/api/devices/${deviceId}/commands/${command.id}`).set(owner.auth);
+    expect(after.body.command.status).toBe("SENT");
+  });
+
+  it("purges history past the retention period but keeps the last known location", async () => {
+    const { owner, deviceId, deviceAuth } = await enrolledDevice();
+    const day = 24 * 60 * 60_000;
+    const old = await api().post("/api/location").set(deviceAuth).send(fix());
+    const recent = await api().post("/api/location").set(deviceAuth).send(fix());
+    const age = (id: string, days: number) =>
+      prisma.locationReport.update({ where: { id }, data: { receivedAt: new Date(Date.now() - days * day) } });
+    await age(old.body.location.id, 31);
+    await age(recent.body.location.id, 29);
+
+    expect(await purgeOldLocations()).toBe(1);
+    const history = await api().get(`/api/devices/${deviceId}/locations`).set(owner.auth);
+    expect(history.body.locations.map((l: { id: string }) => l.id)).toEqual([recent.body.location.id]);
+
+    await age(recent.body.location.id, 31);
+    expect(await purgeOldLocations()).toBe(1);
+    const device = await api().get(`/api/devices/${deviceId}`).set(owner.auth);
+    expect(device.body.device.lastLocation.lat).toBe(28.6139);
   });
 
   it("rejects a command from another device and a non-LOCATE command", async () => {

@@ -83,7 +83,7 @@ describe("POST /api/enroll", () => {
     const oldToken = await api().post("/api/heartbeat").set("Authorization", `Bearer ${first.body.deviceToken}`);
     expect(oldToken.status).toBe(401);
     const newToken = await api().post("/api/heartbeat").set("Authorization", `Bearer ${second.body.deviceToken}`);
-    expect(newToken.status).toBe(204);
+    expect(newToken.status).toBe(200);
   });
 
   it("is rate limited", async () => {
@@ -107,11 +107,37 @@ describe("POST /api/heartbeat", () => {
       .post("/api/heartbeat")
       .set("Authorization", `Bearer ${deviceToken}`)
       .send({ fcmToken: "rotated-fcm-token" });
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ trackingUntil: null });
 
     const after = await prisma.device.findUniqueOrThrow({ where: { id: deviceId } });
     expect(after.fcmToken).toBe("rotated-fcm-token");
     expect(after.lastSeenAt!.getTime()).toBeGreaterThanOrEqual(before.lastSeenAt!.getTime());
+  });
+
+  it("stores the battery level the phone reports and shows it to the owner", async () => {
+    const { owner, deviceId, code } = await ownerWithDevice();
+    const { deviceToken } = (await api().post("/api/enroll").send(enrollBody(code))).body;
+    const phone = { Authorization: `Bearer ${deviceToken}` };
+
+    const none = await api().get(`/api/devices/${deviceId}`).set(owner.auth);
+    expect(none.body.device.battery).toBeNull();
+
+    const res = await api().post("/api/heartbeat").set(phone).send({ battery: { level: 42, charging: true } });
+    expect(res.status).toBe(200);
+
+    const seen = await api().get(`/api/devices/${deviceId}`).set(owner.auth);
+    expect(seen.body.device.battery).toMatchObject({ level: 42, charging: true });
+    expect(typeof seen.body.device.battery.updatedAt).toBe("string");
+
+    // A heartbeat without battery keeps the last known value.
+    await api().post("/api/heartbeat").set(phone).send({});
+    const kept = await api().get(`/api/devices/${deviceId}`).set(owner.auth);
+    expect(kept.body.device.battery).toMatchObject({ level: 42, charging: true });
+
+    for (const battery of [{ level: 101, charging: false }, { level: 50.5, charging: false }, { level: 50 }]) {
+      expect((await api().post("/api/heartbeat").set(phone).send({ battery })).status).toBe(400);
+    }
   });
 
   it("rejects a missing or wrong device token, and owner tokens", async () => {

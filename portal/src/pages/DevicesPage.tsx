@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { Alert, Spinner, StatusBadge } from "../components/ui";
+import { Alert, BatteryBadge, Spinner, StatusBadge } from "../components/ui";
 import { useNow } from "../hooks/useNow";
 import { useResource } from "../hooks/useResource";
 import { errorMessage, timeAgo } from "../lib/format";
@@ -44,7 +44,10 @@ export function DevicesPage() {
             <li key={d.id}>
               <Link to={`/devices/${d.id}`} className="card device-row">
                 <div className="device-main">
-                  <span className="device-name">{d.name}</span>
+                  <span className="name-row">
+                    <span className="device-name">{d.name}</span>
+                    {d.battery && <BatteryBadge battery={d.battery} stale={d.connection !== "ONLINE"} now={now} />}
+                  </span>
                   <span className="muted">
                     {d.model} · {d.os} {d.androidVersion}
                   </span>

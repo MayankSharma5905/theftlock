@@ -1,5 +1,6 @@
 import "leaflet/dist/leaflet.css";
-import { useEffect } from "react";
+import L from "leaflet";
+import { useEffect, useRef } from "react";
 import { Circle, CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
 import type { LocationReport } from "../api";
 import { formatDateTime } from "../lib/format";
@@ -18,6 +19,38 @@ function FollowLatest({ latest }: { latest: LocationReport }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [latest.id]);
   return null;
+}
+
+/** Map button that flies back to the phone's latest position after the user has panned or zoomed away. */
+function RecenterButton({ latest }: { latest: LocationReport }) {
+  const map = useMap();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Keep clicks and scrolls on the button from also panning or zooming the map.
+    if (!ref.current) return;
+    L.DomEvent.disableClickPropagation(ref.current);
+    L.DomEvent.disableScrollPropagation(ref.current);
+  }, []);
+
+  return (
+    <div className="leaflet-top leaflet-right">
+      <div ref={ref} className="leaflet-control leaflet-bar">
+        <button
+          type="button"
+          className="map-recenter"
+          title="Go to the phone's current location"
+          aria-label="Go to the phone's current location"
+          onClick={() => map.flyTo([latest.lat, latest.lng], Math.max(map.getZoom(), zoomFor(latest.accuracy)), { duration: 0.6 })}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+            <circle cx="12" cy="12" r="7" />
+            <circle cx="12" cy="12" r="2.5" fill="currentColor" />
+            <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /** Wider view for a rough fix, so the whole accuracy circle fits. */
@@ -45,6 +78,7 @@ export default function DeviceMap({ locations }: Props) {
         maxZoom={19}
       />
       <FollowLatest latest={latest} />
+      <RecenterButton latest={latest} />
 
       {trail.length > 1 && <Polyline positions={trail} pathOptions={{ className: "map-trail" }} />}
       {older.map((l) => (

@@ -1,5 +1,5 @@
 import { http } from "./client";
-import type { AuthResponse, Command, Device, Enrollment, LocationReport, NewDeviceInput, User } from "./types";
+import type { AuthResponse, Command, Device, Enrollment, LocationReport, LockInfo, NewDeviceInput, User } from "./types";
 
 export { ApiError, tokenStore, onSessionExpired, TOKEN_STORAGE_KEYS } from "./client";
 export type * from "./types";
@@ -20,6 +20,10 @@ export const api = {
   locate: (id: string) => http.post<{ command: Command }>(`/devices/${encodeURIComponent(id)}/locate`),
   alarm: (id: string, action: "start" | "stop") =>
     http.post<{ command: Command }>(`/devices/${encodeURIComponent(id)}/alarm`, { action }),
+  tracking: (id: string, action: "start" | "stop") =>
+    http.post<{ command: Command; trackingUntil: string | null }>(`/devices/${encodeURIComponent(id)}/tracking`, { action }),
+  lock: (id: string, info: LockInfo) =>
+    http.post<{ command: Command }>(`/devices/${encodeURIComponent(id)}/lock`, info),
   listCommands: (id: string, limit = 10) =>
     http.get<{ commands: Command[] }>(`/devices/${encodeURIComponent(id)}/commands?limit=${limit}`),
   listLocations: (id: string, limit = 20) =>

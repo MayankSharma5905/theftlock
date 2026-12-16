@@ -4,9 +4,17 @@ import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getMessaging } from "firebase-admin/messaging";
 import type { CommandType } from "../generated/prisma/client.js";
 
+/** What a locked phone shows, and the only number it can call. */
+export interface LockInfo {
+  message: string;
+  phone: string;
+}
+
 export interface PushMessage {
   type: CommandType;
   commandId: string;
+  /** Set for LOCK. */
+  lock?: LockInfo;
 }
 
 /** Sends a wake-up message to one phone. Swappable so tests don't need Firebase. */
@@ -101,7 +109,7 @@ export function createFcmSender(credentialsPath: string): PushSender {
           messaging.send({
             token: fcmToken,
             // Data-only message: the app handles it itself, even in the background.
-            data: { type: message.type, commandId: message.commandId },
+            data: { type: message.type, commandId: message.commandId, ...message.lock },
             android: {
               // High priority is what lets the message wake a phone that is in Doze.
               priority: "high",
