@@ -34,6 +34,22 @@ model User {
   passwordHash String
   createdAt    DateTime @default(now())
   devices      Device[]
+  sessions     Session[]
+}
+
+/// One portal sign-in. Each refresh replaces it with a new one, so a stolen
+/// refresh token stops working as soon as either party uses it.
+model Session {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  /// Set when a refresh rotated this session; tells reuse apart from logout.
+  replacedBy String?
+
+  @@index([userId])
 }
 
 model Device {

@@ -77,10 +77,87 @@ describe("tokens", () => {
     expect(meWithRefresh.status).toBe(401);
   });
 
+  it("refresh rotates: the old refresh token and its access token stop working", async () => {
+    const owner = await registerOwner();
+    const res = await api().post("/api/auth/refresh").send({ refreshToken: owner.refreshToken });
+    expect(res.status).toBe(200);
+    expect(res.body.refreshToken).not.toBe(owner.refreshToken);
+
+    expect((await api().get("/api/auth/me").set(owner.auth)).status).toBe(401);
+    // Within the grace window a replayed token is refused without ending other sessions.
+    const replay = await api().post("/api/auth/refresh").send({ refreshToken: owner.refreshToken });
+    expect(replay.status).toBe(401);
+    const me = await api().get("/api/auth/me").set("Authorization", `Bearer ${res.body.accessToken}`);
+    expect(me.status).toBe(200);
+  });
+
+  it("two refreshes with the same token: exactly one wins", async () => {
+    const owner = await registerOwner();
+    const [a, b] = await Promise.all([
+      api().post("/api/auth/refresh").send({ refreshToken: owner.refreshToken }),
+      api().post("/api/auth/refresh").send({ refreshToken: owner.refreshToken }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 401]);
+  });
+
+  it("a rotated refresh token used again later ends every session of the account", async () => {
+    const owner = await registerOwner();
+    const laptop = await api().post("/api/auth/login").send({ email: owner.email, password: "correct horse battery" });
+    const rotated = await api().post("/api/auth/refresh").send({ refreshToken: owner.refreshToken });
+    expect(rotated.status).toBe(200);
+
+    // Pretend the rotation happened a while ago, then the old token turns up again (a stolen copy).
+    await prisma.session.updateMany({
+      where: { userId: owner.userId, replacedBy: { not: null } },
+      data: { revokedAt: new Date(Date.now() - 5 * 60_000) },
+    });
+    const thief = await api().post("/api/auth/refresh").send({ refreshToken: owner.refreshToken });
+    expect(thief.status).toBe(401);
+
+    const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
+    expect((await api().get("/api/auth/me").set(bearer(rotated.body.accessToken))).status).toBe(401);
+    expect((await api().get("/api/auth/me").set(bearer(laptop.body.accessToken))).status).toBe(401);
+    expect((await api().post("/api/auth/refresh").send({ refreshToken: rotated.body.refreshToken })).status).toBe(401);
+  });
+
   it("rejects missing and tampered access tokens", async () => {
     expect((await api().get("/api/auth/me")).status).toBe(401);
     const owner = await registerOwner();
     const tampered = owner.accessToken.slice(0, -2) + (owner.accessToken.endsWith("A") ? "BB" : "AA");
     expect((await api().get("/api/auth/me").set("Authorization", `Bearer ${tampered}`)).status).toBe(401);
+  });
+});
+
+describe("logout", () => {
+  it("ends this session at once, both tokens, and leaves other sessions alone", async () => {
+    const owner = await registerOwner();
+    const other = await api().post("/api/auth/login").send({ email: owner.email, password: "correct horse battery" });
+
+    const res = await api().post("/api/auth/logout").send({ refreshToken: owner.refreshToken });
+    expect(res.status).toBe(204);
+    expect((await api().get("/api/auth/me").set(owner.auth)).status).toBe(401);
+    expect((await api().get("/api/devices").set(owner.auth)).status).toBe(401);
+    expect((await api().post("/api/auth/refresh").send({ refreshToken: owner.refreshToken })).status).toBe(401);
+
+    const otherMe = await api().get("/api/auth/me").set("Authorization", `Bearer ${other.body.accessToken}`);
+    expect(otherMe.status).toBe(200);
+  });
+
+  it("is quiet about bad or repeated tokens", async () => {
+    const owner = await registerOwner();
+    expect((await api().post("/api/auth/logout").send({ refreshToken: "garbage" })).status).toBe(204);
+    expect((await api().post("/api/auth/logout").send({ refreshToken: owner.refreshToken })).status).toBe(204);
+    expect((await api().post("/api/auth/logout").send({ refreshToken: owner.refreshToken })).status).toBe(204);
+  });
+
+  it("logout-all ends every session of the account only", async () => {
+    const owner = await registerOwner();
+    const second = await api().post("/api/auth/login").send({ email: owner.email, password: "correct horse battery" });
+    const stranger = await registerOwner();
+
+    expect((await api().post("/api/auth/logout-all").set(owner.auth)).status).toBe(204);
+    expect((await api().get("/api/auth/me").set(owner.auth)).status).toBe(401);
+    expect((await api().get("/api/auth/me").set("Authorization", `Bearer ${second.body.accessToken}`)).status).toBe(401);
+    expect((await api().get("/api/auth/me").set(stranger.auth)).status).toBe(200);
   });
 });

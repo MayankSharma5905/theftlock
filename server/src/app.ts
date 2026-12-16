@@ -5,20 +5,25 @@ import { config } from "./config.js";
 import { errorHandler, notFoundHandler } from "./lib/errors.js";
 import { requireOwner } from "./middleware/auth.js";
 import { createLimiters } from "./middleware/rateLimit.js";
-import { authRouter } from "./routes/auth.js";
+import { createAuthRouter } from "./routes/auth.js";
 import { createDeviceRouter } from "./routes/device.js";
-import { devicesRouter } from "./routes/devices.js";
+import { createDevicesRouter } from "./routes/devices.js";
+import { createFcmSender, type PushSender } from "./services/push.js";
 
 export interface AppOptions {
   /** Defaults to on everywhere except NODE_ENV=test. */
   rateLimit?: boolean;
+  /** Defaults to Firebase Cloud Messaging. Tests pass a fake. */
+  push?: PushSender;
 }
 
 export function createApp(options: AppOptions = {}) {
   const limiters = createLimiters(options.rateLimit ?? config.NODE_ENV !== "test");
+  const push = options.push ?? createFcmSender(config.GOOGLE_APPLICATION_CREDENTIALS);
 
   const app = express();
   app.disable("x-powered-by");
+  if (config.TRUST_PROXY !== undefined) app.set("trust proxy", config.TRUST_PROXY);
   app.use(helmet());
   app.use(cors({ origin: config.CORS_ORIGIN }));
   app.use(express.json({ limit: "100kb" }));
@@ -28,11 +33,10 @@ export function createApp(options: AppOptions = {}) {
   });
 
   // Portal (owner) routes
-  app.use("/api/auth", limiters.auth, authRouter);
-  app.use("/api/devices", requireOwner, devicesRouter);
+  app.use("/api/auth", createAuthRouter(limiters));
+  app.use("/api/devices", requireOwner, createDevicesRouter(push, limiters.commands));
 
-  // Android app routes: /api/enroll, /api/heartbeat
-  // TODO: /api/location, /api/commands/:id/ack
+  // Android app routes: /api/enroll, /api/heartbeat, /api/location, /api/commands/*
   app.use("/api", createDeviceRouter(limiters.enroll));
 
   app.use(notFoundHandler);

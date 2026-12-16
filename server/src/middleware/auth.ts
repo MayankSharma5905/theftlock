@@ -2,6 +2,7 @@ import type { Request, RequestHandler } from "express";
 import "../types/express.js";
 import { unauthorized } from "../lib/errors.js";
 import { verifyOwnerToken } from "../lib/tokens.js";
+import { isSessionActive } from "../services/authService.js";
 import { findDeviceByToken } from "../services/deviceService.js";
 
 function bearerToken(req: Request) {
@@ -10,12 +11,18 @@ function bearerToken(req: Request) {
   return match?.[1];
 }
 
-/** Portal requests: requires a valid owner access token. */
-export const requireOwner: RequestHandler = (req, _res, next) => {
+/**
+ * Portal requests: requires a valid owner access token whose session is still
+ * live, so logging out takes effect at once rather than when the token expires.
+ */
+export const requireOwner: RequestHandler = async (req, _res, next) => {
   const token = bearerToken(req);
-  const userId = token ? verifyOwnerToken(token, "access") : null;
-  if (!userId) return next(unauthorized("Invalid or expired access token"));
-  req.userId = userId;
+  const claims = token ? verifyOwnerToken(token, "access") : null;
+  if (!claims || !(await isSessionActive(claims.userId, claims.sessionId))) {
+    return next(unauthorized("Invalid or expired access token"));
+  }
+  req.userId = claims.userId;
+  req.sessionId = claims.sessionId;
   next();
 };
 

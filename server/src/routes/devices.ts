@@ -1,8 +1,10 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { isValidImei } from "../lib/imei.js";
 import { ownerId } from "../middleware/auth.js";
+import * as commands from "../services/commandService.js";
 import * as devices from "../services/deviceService.js";
+import type { PushSender } from "../services/push.js";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 
@@ -17,24 +19,61 @@ const NewDeviceBody = z.object({
   androidVersion: text(20),
 });
 
+const AlarmBody = z.object({ action: z.enum(["start", "stop"]) });
+
+const limitQuery = (fallback: number, max: number) =>
+  z.object({ limit: z.coerce.number().int().min(1).max(max).default(fallback) });
+
 /** Owner routes. Mounted behind requireOwner. */
-export const devicesRouter = Router();
+export function createDevicesRouter(push: PushSender, commandLimiter: RequestHandler) {
+  const router = Router();
 
-devicesRouter.post("/", async (req, res) => {
-  const input = NewDeviceBody.parse(req.body);
-  res.status(201).json(await devices.createDevice(ownerId(req), input));
-});
+  router.post("/", async (req, res) => {
+    const input = NewDeviceBody.parse(req.body);
+    res.status(201).json(await devices.createDevice(ownerId(req), input));
+  });
 
-devicesRouter.get("/", async (req, res) => {
-  res.json({ devices: await devices.listDevices(ownerId(req)) });
-});
+  router.get("/", async (req, res) => {
+    res.json({ devices: await devices.listDevices(ownerId(req)) });
+  });
 
-devicesRouter.get("/:id", async (req, res) => {
-  const device = await devices.getOwnedDevice(ownerId(req), req.params.id);
-  res.json({ device: devices.toDeviceView(device) });
-});
+  router.get("/:id", async (req, res) => {
+    const device = await devices.getOwnedDevice(ownerId(req), req.params.id);
+    res.json({ device: devices.toDeviceView(device) });
+  });
 
-devicesRouter.post("/:id/enrollment-code", async (req, res) => {
-  const enrollment = await devices.newEnrollmentCode(ownerId(req), req.params.id);
-  res.status(201).json({ enrollment });
-});
+  router.post("/:id/enrollment-code", async (req, res) => {
+    const enrollment = await devices.newEnrollmentCode(ownerId(req), req.params.id);
+    res.status(201).json({ enrollment });
+  });
+
+  // ---- Commands ----
+
+  router.post<{ id: string }>("/:id/locate", commandLimiter, async (req, res) => {
+    const command = await commands.sendCommand(push, ownerId(req), req.params.id, "LOCATE");
+    res.status(201).json({ command });
+  });
+
+  router.post<{ id: string }>("/:id/alarm", commandLimiter, async (req, res) => {
+    const { action } = AlarmBody.parse(req.body);
+    const type = action === "start" ? "ALARM_START" : "ALARM_STOP";
+    const command = await commands.sendCommand(push, ownerId(req), req.params.id, type);
+    res.status(201).json({ command });
+  });
+
+  router.get("/:id/commands", async (req, res) => {
+    const { limit } = limitQuery(20, 100).parse(req.query);
+    res.json({ commands: await commands.listCommands(ownerId(req), req.params.id, limit) });
+  });
+
+  router.get("/:id/commands/:commandId", async (req, res) => {
+    res.json({ command: await commands.getCommand(ownerId(req), req.params.id, req.params.commandId) });
+  });
+
+  router.get("/:id/locations", async (req, res) => {
+    const { limit } = limitQuery(50, 500).parse(req.query);
+    res.json({ locations: await commands.listLocations(ownerId(req), req.params.id, limit) });
+  });
+
+  return router;
+}

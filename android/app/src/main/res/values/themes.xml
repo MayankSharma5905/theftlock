@@ -1,3 +1,8 @@
 <resources>
-    <style name="Theme.TheftLock" parent="Theme.Material3.DayNight.NoActionBar" />
+    <style name="Theme.TheftLock" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/brand</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">@color/brand</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
 </resources>

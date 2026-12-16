@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One policy: lock the screen when the owner presses Lock in the portal. TheftLock can't wipe or
+     read anything through device admin. Android also won't uninstall the app until this is turned off. -->
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <force-lock />
+    </uses-policies>
+</device-admin>

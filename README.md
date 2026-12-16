@@ -24,16 +24,55 @@ npm test                    # uses a separate <db>_test database, created automa
 
 Needs Node 20.19+ (Prisma 7). With nvm: `nvm use 24.21.0`.
 
+End-to-end API check with the Postman CLI (plays both the owner and the phone; uses the test database and a fake push sender):
+```sh
+npm run e2e:server          # terminal 1: API on :4100
+npm run e2e                 # terminal 2: runs postman/theftlock-e2e.postman_collection.json
+```
+
+In production: run behind HTTPS, set `NODE_ENV=production`, a real `CORS_ORIGIN`, and `TRUST_PROXY=1` if a reverse proxy sits in front. Apply migrations with `npx prisma migrate deploy`.
+
 ### Portal
 ```sh
 cd portal
 npm install
 npm run dev                 # http://localhost:5173 (proxies /api -> :4000)
 ```
+Optional: copy `.env.example` to `.env` and set `VITE_APK_URL` to show a download link on the enrollment screen.
 
 ### Android
-Open `android/` in Android Studio. It will offer to generate the Gradle wrapper on first sync.
-Add your `google-services.json` (from the Firebase console) to `android/app/` before building.
+1. Put `google-services.json` (Firebase console, Android app `com.theftlock.app`) in `android/app/`.
+2. Tell the debug app where the server is, in `android/local.properties` (use your PC's Wi-Fi IP; the emulator default is `10.0.2.2`):
+   ```properties
+   theftlock.apiBaseUrl=http\://192.168.x.x\:4000/api/
+   ```
+   The address can also be changed on the phone's enrollment screen.
+3. Build and install (or open `android/` in Android Studio and press Run):
+   ```sh
+   cd android
+   ./gradlew :app:installDebug      # Windows: gradlew.bat; JAVA_HOME = Android Studio's jbr
+   ```
+
+The phone and PC must be on the same Wi-Fi, and Windows Firewall must allow Node on port 4000.
+If the network blocks phone-to-PC traffic (common on phone hotspots), use the USB cable instead:
+`adb reverse tcp:4000 tcp:4000` and `theftlock.apiBaseUrl=http\://127.0.0.1\:4000/api/`.
+
+**Release builds** need HTTPS and a signing key:
+1. In `android/local.properties`: `theftlock.releaseApiBaseUrl=https\://your-server/api/`. The build stops without it.
+2. Create a key once and keep it safe (losing it means users can't update the app):
+   ```sh
+   keytool -genkeypair -v -keystore theftlock-release.jks -alias theftlock -keyalg RSA -keysize 4096 -validity 10000
+   ```
+3. Create `android/keystore.properties` (gitignored):
+   ```properties
+   storeFile=theftlock-release.jks
+   storePassword=...
+   keyAlias=theftlock
+   keyPassword=...
+   ```
+4. `./gradlew :app:assembleRelease` → `app/build/outputs/apk/release/app-release.apk`.
+
+Built with Gradle 9.4.1 and AGP 9.2.1. Newer AGP versions need Gradle 9.5+.
 
 ## Scope
 - Visible app: has a launcher icon and a persistent notification. It is not hidden.
